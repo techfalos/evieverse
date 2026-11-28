@@ -47,6 +47,16 @@ output "rebuild_command" {
   value       = "az containerapp job start --subscription ${var.subscription_id} --resource-group ${azurerm_resource_group.main.name} --name ${azurerm_container_app_job.rebuild.name}"
 }
 
+output "jobs" {
+  description = "The scheduled jobs: the Container Apps job that runs the ones that are due, and its schedule (null with none)."
+  value       = { job = azurerm_container_app_job.jobs.name, schedule = local.jobs_scheduled ? var.jobs_schedule : null }
+}
+
+output "jobs_command" {
+  description = "Runs the scheduled jobs that are due now, as a one-off run of the job: what the schedule does."
+  value       = "az containerapp job start --subscription ${var.subscription_id} --resource-group ${azurerm_resource_group.main.name} --name ${azurerm_container_app_job.jobs.name}"
+}
+
 output "admin_user_id" {
   description = "userId of the admin account."
   value       = local.admin_user_id

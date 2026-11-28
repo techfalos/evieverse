@@ -59,6 +59,16 @@ variable "compactor_memory" {
   default     = 1024
 }
 
+variable "jobs_schedule" {
+  description = "When the server's scheduled jobs are looked at, as an EventBridge Scheduler expression: \"rate(1 hour)\", \"cron(0 * * * ? *)\". Each time, a short Fargate task runs the jobs that are due and ends; with none due, or none turned on, it ends at once. The jobs are the engagement scores and payouts of creator incentives (MONETIZATION_INCENTIVES in `environment`), which are due once a day and when a payout interval ends, so the schedule is how long after its end an interval may be closed. Empty: no schedule, for a server that turns no job on; `jobs_command` still runs them by hand."
+  type        = string
+  default     = "rate(1 hour)"
+  validation {
+    condition     = trimspace(var.jobs_schedule) == "" || can(regex("^(rate|cron|at)\\(.+\\)$", trimspace(var.jobs_schedule)))
+    error_message = "An EventBridge Scheduler expression, such as rate(1 hour) or cron(0 * * * ? *), or empty for no schedule."
+  }
+}
+
 variable "upload_origins" {
   description = "Origins whose pages may send files straight to the content bucket with an upload link. The link itself is the permission; this only tells browsers which pages may use one."
   type        = list(string)

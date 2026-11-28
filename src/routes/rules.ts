@@ -3,17 +3,18 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { authenticate } from '../auth/apiKey.js';
 import type { AuthUser } from '../auth/apiKey.types.js';
-import type { Db } from '../db/index.js';
-import type { ServerRulesTable } from '../db/schema.js';
+import { updateOnConflict, type Db } from '../db/index.js';
+import type { ServerPrivacyTable, ServerRulesTable } from '../db/schema.js';
 import type { AppDeps } from '../deps.types.js';
 import { badRequest, conflict, forbidden, notFound } from '../http/errors.js';
 import { say } from '../http/language.js';
 import { Credentials, Hashtag } from '../http/schemas.js';
+import { incentiveTerms } from '../incentives.js';
 import { msg } from '../language.js';
 import type { Message } from '../language.types.js';
 import { recordAction } from '../moderation/activity.js';
 import { moderates } from '../moderation/policy.js';
-import { takenPostTypes } from '../posts.js';
+import { LinkUrl, takenPostTypes } from '../posts.js';
 import { RELEASE } from '../release.js';
 import { iso } from '../time.js';
 
@@ -36,6 +37,15 @@ const RuleParams = z.object({ ruleId: z.string().uuid() });
 const TagParams = z.object({ tag: Hashtag });
 /** The hashtag and the rule of its a path names (/tags/:tag/rules/:ruleId), for the routes that change or remove it. */
 const TagRuleParams = z.object({ tag: Hashtag, ruleId: z.string().uuid() });
+
+/**
+ * What PUT /rules/privacy says: which of the two things the server says of privacy (`kind`), and
+ * for `policy`, the address of the privacy policy (`url`), an http or https URL.
+ */
+const PrivacyBody = z.discriminatedUnion('kind', [Credentials.extend({ kind: z.literal('not_shared') }), Credentials.extend({ kind: z.literal('policy'), url: LinkUrl })]);
+
+/** The id of the one row of `server_privacy`. */
+const PRIVACY_ROW = 'server';
 
 /** The columns of a rule the routes read, which `server_rules` and `tag_rules` both have. */
 const COLUMNS = ['id', 'sort_order', 'body', 'created_at', 'updated_at'] as const;
@@ -163,9 +173,29 @@ async function postCount(db: Db): Promise<number> {
   return Number(row?.post_count ?? 0);
 }
 
+/** What `server_privacy` holds of what the server says of privacy. */
+type PrivacyRow = Pick<ServerPrivacyTable, 'kind' | 'policy_url' | 'updated_at'>;
+
+/** What the server's admins chose to say of privacy (the one row of `server_privacy`): undefined on a server whose admins have chosen nothing. */
+function privacyRow(db: Db): Promise<PrivacyRow | undefined> {
+  return db.selectFrom('server_privacy').select(['kind', 'policy_url', 'updated_at']).where('id', '=', PRIVACY_ROW).executeTakeFirst();
+}
+
+/**
+ * What the server says of privacy, as responses give it: the statement, in the language the
+ * request is answered in (`text`), or the address of the privacy policy (`url`), each with which
+ * of the two it is (`kind`) and when an admin chose it. Null where none has chosen.
+ */
+function privacyRecord(req: FastifyRequest, row: PrivacyRow | undefined) {
+  if (row?.kind === 'not_shared') return { kind: 'not_shared' as const, text: say(req, msg('rule.privacy_not_shared')), updatedAt: iso(row.updated_at) };
+  if (row?.kind === 'policy' && row.policy_url !== null) return { kind: 'policy' as const, url: row.policy_url, updatedAt: iso(row.updated_at) };
+  return null;
+}
+
 /**
  * The server's rules, its minimum age, what it says of generative AI, what it does with post
- * titles, the types of post it takes, its support address and its modification disclosure; and
+ * titles, the types of post it takes, whether it marks its ads "Sponsored", what it offers its
+ * creators, what it says of privacy, its support address and its modification disclosure; and
  * each hashtag's rules.
  *
  * The rules are what the operator asks of the people who use the server, a list its admins keep
@@ -208,7 +238,25 @@ async function postCount(db: Db): Promise<number> {
  * /store, POST /uploads), and a comment's image or video, so a client reads it to know which
  * types to offer.
  *
- * GET /rules gives all seven to anyone, with a key or without, so a client can show them to
+ * Whether the server marks its ads is whether each ad it shows comes with the word "Sponsored"
+ * (`MONETIZATION_SPONSORED_LABEL`, see src/monetization.ts): the operator's to set too, and off
+ * unless they turn it on. It is the setting as it is, whether the server shows ads or not, so a
+ * client reads it to know whether an ad will come with a `label`, and whoever reads the rules
+ * whether this server says which of what it shows is an ad.
+ *
+ * What the server says of privacy is one of two things: the statement that the data stored in
+ * the instance will not be copied externally, exported, or sold, or the address of the server's
+ * privacy policy. Unlike the settings above, it is its admins' to choose, with a request (PUT
+ * /rules/privacy), and kept in the database (`server_privacy`). Until one of them does, the
+ * server says nothing of it: the statement is a promise, and the server makes it for nobody.
+ * The server holds nobody to it either: it is what the operator tells the people who use it.
+ *
+ * What the server offers its creators is its incentives (`MONETIZATION_INCENTIVES`, see
+ * src/incentives.ts): the operator's to set, and off unless they turn them on. GET /rules gives
+ * the offer as the settings have it, so a creator knows which network to give an address of,
+ * and what there is to earn: never a score, which only admins read.
+ *
+ * GET /rules gives all ten to anyone, with a key or without, so a client can show them to
  * someone before they register. GET /tags/:tag/rules gives a hashtag's the same way.
  *
  * GET /rules also says how large the server is: how many posts it has (`postCount`), which is
@@ -235,14 +283,21 @@ export function rulesRoutes(app: FastifyInstance, deps: AppDeps) {
 
   /**
    * The rules, in their order, the minimum age, what the server says of generative AI, what it
-   * does with post titles, the types of post it takes, the support address and the modification
-   * disclosure. For anyone: it needs no key, and reads none. The minimum age is the number of
-   * years the operator set, or where they set none, the words that say so, in the language the
-   * request asks for. `genAi` is the setting as it is written (GEN_AI_SETTINGS in src/config.ts),
-   * the same in every language, and so is `postTitles` (POST_TITLES_SETTINGS): `on_required`,
-   * `on_optional` or `off`. `postTypes` is the types that are on, as a post names its own
+   * does with post titles, the types of post it takes, whether it marks its ads "Sponsored",
+   * what it says of privacy, the support address and the modification disclosure. For anyone: it needs no key, and reads none. The
+   * minimum age is the number of years the operator set, or where they set none, the words that
+   * say so, in the language the request asks for. `genAi` is the setting as it is written
+   * (GEN_AI_SETTINGS in src/config.ts), the same in every language, and so is `postTitles`
+   * (POST_TITLES_SETTINGS): `on_required`, `on_optional` or `off`. `postTypes` is the types that are on, as a post names its own
    * (POST_TYPES in src/posts.ts) and in that order: never empty, since a server takes one at least.
-   * `postCount` is how many posts the server has (see postCount).
+   * `sponsoredLabel` is whether the server marks its ads "Sponsored" (MONETIZATION_SPONSORED_LABEL):
+   * true or false, as the setting is, whether the server shows any ad or none.
+   * `incentives` is what the server offers its creators (src/incentives.ts): the network and the
+   * currency it pays in, the pool of a payout interval, how many creators it pays (`top`), how
+   * the pool is shared (`payout`: `even` or `laddered`) and the interval in days; null on a
+   * server that offers none. It says nothing of anyone's score.
+   * `postCount` is how many posts the server has (see postCount). `privacy` is what the server
+   * says of privacy (see privacyRecord): null until an admin chooses.
    */
   app.get('/rules', async (req) => ({
     modificationDisclosure: { modified: config.modified, release: RELEASE, sourceUrl: config.sourceUrl },
@@ -251,9 +306,30 @@ export function rulesRoutes(app: FastifyInstance, deps: AppDeps) {
     genAi: config.genAi,
     postTitles: config.postTitles,
     postTypes: takenPostTypes(config.postTypes),
+    sponsoredLabel: config.monetization.sponsoredLabel,
+    incentives: incentiveTerms(config),
     postCount: await postCount(db),
+    privacy: privacyRecord(req, await privacyRow(db)),
     rules: (await serverRules.inOrder(db)).map(record),
   }));
+
+  /**
+   * Sets what the server says of privacy, which GET /rules gives as `privacy`: `{ kind:
+   * "not_shared" }` for the statement that the data stored in the instance will not be copied
+   * externally, exported, or sold, or `{ kind: "policy", url }` for the address of its privacy
+   * policy. Either takes the other's place. Admins only. Answers what GET /rules then gives. A
+   * request for what the server already says writes nothing.
+   */
+  app.put('/rules/privacy', async (req) => {
+    const body = PrivacyBody.parse(req.body ?? {});
+    await asAdmin(req, body);
+    const policyUrl = body.kind === 'policy' ? body.url : null;
+    const current = await privacyRow(db);
+    if (current?.kind === body.kind && current.policy_url === policyUrl) return privacyRecord(req, current);
+    const change = { kind: body.kind, policy_url: policyUrl, updated_at: now() };
+    await updateOnConflict(db.insertInto('server_privacy').values({ id: PRIVACY_ROW, ...change }), config.db.dialect, 'id', change).execute();
+    return privacyRecord(req, change);
+  });
 
   /**
    * Adds a rule: at the end of the list, or with `position`, at that place, which moves the rules

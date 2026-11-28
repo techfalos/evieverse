@@ -5,7 +5,8 @@ import type { AdRecord, PublishedAd } from './monetization.types.js';
  * Monetization: the ads the server shows, which its admins keep in the `monetization` table
  * (routes/monetization.ts). An ad is text or an image, has a schedule, and either appears all the
  * time or is targeted at hashtags. Where the server turns each on, ads come with hashtag feeds, to
- * show between their posts, and with a post, to show at its end, always with the word "Sponsored".
+ * show between their posts, and with a post, to show at its end. They come with the word
+ * "Sponsored" only on a server that turns that on too (MONETIZATION_SPONSORED_LABEL).
  *
  * Feeds read no database, so ads are shown from Redis: each compactor run publishes the ads that
  * haven't ended there (AdStore), and whoever shows one picks from those.
@@ -65,10 +66,15 @@ export const adImageUrl = (publicBaseUrl: string, adId: string) => `${publicBase
  */
 const adClickUrl = (publicBaseUrl: string, adId: string) => `${publicBaseUrl}/monetization/ads/${adId}/click`;
 
-/** An ad as a response carries it, under `label`. Its link, where it has one, is the one that counts the click. An image ad that was given an alternative text has it beside its image (`imageAlt`). */
-export const adRecord = (ad: Pick<PublishedAd, 'adId' | 'kind' | 'text' | 'imageAlt' | 'url'>, label: string, publicBaseUrl: string): AdRecord => ({
+/**
+ * An ad as a response carries it: under `label`, where the server marks its ads
+ * (MONETIZATION_SPONSORED_LABEL), and with none where `label` is undefined. Its link, where it
+ * has one, is the one that counts the click. An image ad that was given an alternative text has
+ * it beside its image (`imageAlt`).
+ */
+export const adRecord = (ad: Pick<PublishedAd, 'adId' | 'kind' | 'text' | 'imageAlt' | 'url'>, label: string | undefined, publicBaseUrl: string): AdRecord => ({
   adId: ad.adId,
-  label,
+  ...(label !== undefined && { label }),
   kind: ad.kind,
   ...(ad.kind === 'image' && { imageUrl: adImageUrl(publicBaseUrl, ad.adId) }),
   ...(ad.kind === 'image' && ad.imageAlt !== undefined && { imageAlt: ad.imageAlt }),

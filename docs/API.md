@@ -80,10 +80,11 @@ Every Evieverse instance serves the same HTTP API.
 | [`GET /monetization/ads/:adId`](#keeping-the-ads) | Admins | One ad. |
 | [`PATCH /monetization/ads/:adId`](#keeping-the-ads) | Admins | Changes an ad. |
 | [`DELETE /monetization/ads/:adId`](#keeping-the-ads) | Admins | Deletes an ad, and its image. |
-| [`GET /rules`](#get-rules) | Anyone | The server's rules, its minimum age, what it says of content made with generative AI, what it does with post titles, the types of post it takes, how many posts it has, the email address to write to for support, and its modification disclosure: whether it runs a release of Evieverse or a modified version. |
+| [`GET /rules`](#get-rules) | Anyone | The server's rules, its minimum age, what it says of content made with generative AI, what it does with post titles, the types of post it takes, whether it marks its ads "Sponsored", how many posts it has, what it says of privacy, the email address to write to for support, and its modification disclosure: whether it runs a release of Evieverse or a modified version. |
 | [`POST /rules`](#keeping-the-rules) | Admins | Adds a rule. |
 | [`PATCH /rules/:ruleId`](#keeping-the-rules) | Admins | Changes a rule's text, or its place among the others. |
 | [`DELETE /rules/:ruleId`](#keeping-the-rules) | Admins | Removes a rule. |
+| [`PUT /rules/privacy`](#keeping-the-rules) | Admins | Sets what the server says of privacy: that the data stored in it will not be copied externally, exported, or sold, or a link to its privacy policy. |
 | [`GET /tags/:tag/rules`](#a-hashtags-rules) | Anyone | A hashtag's own rules, which its moderators set. |
 | [`POST /tags/:tag/rules`](#a-hashtags-rules) | The hashtag's moderators, server moderators, and admins | Adds a rule to the hashtag's. |
 | [`PATCH /tags/:tag/rules/:ruleId`](#a-hashtags-rules) | The hashtag's moderators, server moderators, and admins | Changes one of the hashtag's rules, or its place among the others. |
@@ -467,7 +468,7 @@ Every record says what it is in `type`. They come in this order, each kind in an
 | `moderatedTag` | Each hashtag they moderate. | `tag`, `since` |
 | `report` | Each post and each comment they [reported](#post-report), with what they said. Not what the moderators decided. | `contentId`, `commentId` for a comment, `reason`, `reportedAt` |
 | `inbox` | Everything in their [inbox](#inbox), oldest first: each item as the inbox's own list gives it, with its `text` in the user's language. | `messageId`, `kind`, and the rest of the item |
-| `sentMessage` | Each [message](#post-messages) they sent, as far as its recipient still has it: one the recipient deleted, or that is older than an inbox keeps messages, is gone. | `messageId`, `to` (`{ userId, username }`, or `null` once the recipient's account is gone), `text`, `sentAt` |
+| `sentMessage` | Each [message](#post-messages) they sent, as far as its recipient still has it: one the recipient deleted, or that is older than an inbox keeps messages, is gone. | `messageId`, `to` (`{ userId, username }`, or `null` once the recipient's account is gone), `text`, `mentions` (the users the text [mentions](#mentions), where it mentions any), `sentAt` |
 
 What to know about it:
 
@@ -799,7 +800,7 @@ The whole text is in [`GET /content/:contentId`](#get-contentcontentid).
 
 ### Mentions
 
-A text post's text, a caption and a comment's text mention a user with `@` and their username: `Thanks @alice`. A mention does two things: the user gets a [notice](#notices) in their inbox once the text is published, and a client shows the mention as a link to the user's profile ([`GET /users/:userId`](#get-usersuserid-and-patch-usersuserid)).
+A text post's text, a caption and a comment's text mention a user with `@` and their username: `Thanks @alice`. A mention does two things: the user gets a [notice](#notices) in their inbox once the text is published, and a client shows the mention as a link to the user's profile ([`GET /users/:userId`](#get-usersuserid-and-patch-usersuserid)). A [message](#post-messages) mentions users the same way, and its mention does the second alone: it's a link, and nobody gets a notice ([below](#mentions-in-a-message)).
 
 A username can hold any characters, spaces among them, and its user can change it, so a text alone doesn't say where a name ends or whose it is. The server settles that when the text is written, and returns the answer with the text:
 
@@ -809,7 +810,7 @@ A username can hold any characters, spaces among them, and its user can change i
 ```
 
 - `mentions` lists the users the text mentions, in the order it first names them: each with the `username` the text has them by, and the `userId` to link to. A text that mentions nobody has no `mentions`. The text itself is stored and returned as it was sent.
-- It comes with every text: in the response of [`POST /store`](#post-store), in [`GET /content/:contentId`](#get-contentcontentid), in a [comment](#comments) wherever one is returned, on a post or a comment in [the moderation queue](#the-moderation-queue), and in the user's [export](#get-usersuseridexport). A [feed](#get-feed) record has the ones its `preview.text` mentions.
+- It comes with every text: in the response of [`POST /store`](#post-store), in [`GET /content/:contentId`](#get-contentcontentid), in a [comment](#comments) wherever one is returned, on a post or a comment in [the moderation queue](#the-moderation-queue), with a [message](#post-messages) in the inbox and in the response that sent it, and in the user's [export](#get-usersuseridexport). A [feed](#get-feed) record has the ones its `preview.text` mentions.
 - A client reads the text with its `mentions`: an `@` followed by one of those names is a mention, and any other `@` is the character. [TEXT_EDITORS.md](TEXT_EDITORS.md#mentions) has the rules, which the server's parser follows.
 - A mention is of a user by the name they have, to the letter, capitals included. Of several names that fit, the longest is the one: `@Ann Lee` is Ann Lee where there's an Ann too. A name that is no user's is text.
 - It's not a mention after a letter or a digit (`mail@alice.example`), in code, in the label of a link, or written `\@`.
@@ -824,9 +825,17 @@ The notice is `post_mention` or `comment_mention`, with who wrote the text as it
 - A [block](#blocks) stops it, in either direction. The mention is still in the text, and still a link.
 - It isn't a message. Turning messages off (`messages: false`) doesn't turn it off, and it counts towards no limit on messages. What bounds it is the [limits on posts and comments](#limits-on-posts-and-comments), and the 10 mentions a text.
 
+#### Mentions in a message
+
+A [message](#post-messages) mentions users by the same rules, the 10 mentions and the 50 `@` included, and its `mentions` come with it: in the response of `POST /messages`, with the message in the recipient's [inbox](#reading-the-inbox), and in both users' exports.
+
+- Nobody gets a notice. A message is its recipient's alone to read, so a user it names has nothing to be told of, and the recipient has the message itself. In a message, a mention is a link to a profile and nothing else.
+- A message can't be edited, so whom it mentions is settled once, when it's sent.
+- A message sent before messages could mention anyone has no `mentions`: every `@` in it is the character.
+
 ### `GET /content/:contentId`
 
-Returns the publisher credit first: `publisher: { userId, username, avatarUrl }`, with `avatarUrl` where the publisher has an [avatar](#the-avatar), and without it where they have none, or are [banned](#bans). Then come `contentId`, `title` (the post's [title](#titles), on a post that has one, where the instance shows titles), `preview`, `text` (a text post's whole text, or a caption), `mentions` (the users that text [mentions](#mentions), where it mentions any), `tags`, `likes`, `views` (how many times user accounts have read the post: [below](#views)), `dislikes` (how many users [dislike](#post-dislike) it, or `null` on an instance that has dislikes off), `mimeType`, `aiGenerated`, `comments` (whether the post takes [comments](#comments)), `size`, `contentUrl`, `images` (on an image post), `createdAt` and `updatedAt`. A post whose video is still being [processed](#videos) has `processing: true`. Where the instance shows [ads](#ads) on posts, `ad` comes last: one ad to show at the post's end, `{ adId, label, kind, imageUrl?, imageAlt?, text?, url? }`, as in [`GET /feed`](#get-feed). A post with no ad to show has none.
+Returns the publisher credit first: `publisher: { userId, username, avatarUrl }`, with `avatarUrl` where the publisher has an [avatar](#the-avatar), and without it where they have none, or are [banned](#bans). Then come `contentId`, `title` (the post's [title](#titles), on a post that has one, where the instance shows titles), `preview`, `text` (a text post's whole text, or a caption), `mentions` (the users that text [mentions](#mentions), where it mentions any), `tags`, `likes`, `views` (how many times user accounts have read the post: [below](#views)), `dislikes` (how many users [dislike](#post-dislike) it, or `null` on an instance that has dislikes off), `mimeType`, `aiGenerated`, `comments` (whether the post takes [comments](#comments)), `size`, `contentUrl`, `images` (on an image post), `createdAt` and `updatedAt`. A post whose video is still being [processed](#videos) has `processing: true`. Where the instance shows [ads](#ads) on posts, `ad` comes last: one ad to show at the post's end, `{ adId, label?, kind, imageUrl?, imageAlt?, text?, url? }`, as in [`GET /feed`](#get-feed). A post with no ad to show has none.
 
 An image post has `images`, its images in the order they're shown: `[{ url, mimeType, size, alt? }]`, each with where its bytes are read, its content type, its size in bytes as stored, and its [alt text](#alt-text) if it has one. A post of one image has one item, whose `url` is `contentUrl`. An [album](#albums) has one for each image: the first at `contentUrl`, and the others at `contentUrl` with their number after it (`/content/<contentId>/raw/2`, and so on). The post's own `mimeType` and `size` are the first image's. No other post has `images`.
 
@@ -1463,7 +1472,8 @@ Every user has an inbox, which only they can read. Two things arrive in it:
 ```json
 { "userId": "...", "unread": 2, "nextCursor": null, "inbox": [
   { "messageId": "...", "kind": "message", "from": { "userId": "...", "username": "alice" },
-    "text": "Hello Bob", "sentAt": "2026-11-10T14:02:00.000Z", "readAt": null },
+    "text": "Hello **Bob**, ask @carol", "mentions": [{ "userId": "...", "username": "carol" }],
+    "sentAt": "2026-11-10T14:02:00.000Z", "readAt": null },
   { "messageId": "...", "kind": "tag_removed", "contentId": "...", "tag": "news",
     "excerpt": "The start of the post…",
     "text": "A moderator removed #news from your post. Updates of the post don't get it back.",
@@ -1474,6 +1484,8 @@ Every user has an inbox, which only they can read. Two things arrive in it:
 - `unread` counts everything unread in the inbox, not just this page.
 - It takes `limit` (50 by default, at most 100) and `cursor`. `unread=true` lists only what's unread, and `unread=false` only what was read.
 - A message's `from` is `null` if its sender's account is gone.
+- A message's `text` is a [formatted text](TEXT_EDITORS.md), as it was sent: a client shows `**Bob**` as bold. It comes with `mentions`, the users the text [mentions](#mentions-in-a-message), which a client reads the text with; a message that mentions nobody has none.
+- A notice's `text` and `excerpt` are plain text, shown as written. `kind` tells the two apart: `message` for a message, and anything else for a [notice](#notices).
 - Reading the list marks nothing as read.
 
 `POST /users/:userId/inbox/read` marks everything in the inbox as read, or with `{ "messageIds": [...] }` (at most 1,000) only those. It returns `{ userId, read, unread }`: how many it marked, and how many are still unread. What was already read keeps its `readAt`.
@@ -1579,7 +1591,9 @@ On a server that runs the `pdq` [trust plugin](TRUST_PLUGINS.md#images-of-known-
 { "userId": "...", "apiKey": "...", "to": "<the recipient's userId>", "text": "Hello Bob" }
 ```
 
-Sends another user a message, which lands in their inbox. `text` is 1 to 2,000 characters, as written: the server doesn't check it for blocked words. Returns `201` with `{ messageId, to: { userId, username }, sentAt }`. The sender keeps no copy: a message is in the recipient's inbox only.
+Sends another user a message, which lands in their inbox. `text` is 1 to 2,000 characters, trimmed of leading and trailing whitespace. It can be [formatted](TEXT_EDITORS.md) (bold, italic, links, lists and so on), as a post's text and a comment's can: the formatting is part of the text, counts towards the 2,000 characters, and is stored and returned as written. No message is refused for its formatting, and the server doesn't check a message for blocked words.
+
+Returns `201` with `{ messageId, to: { userId, username }, sentAt }`, and with `mentions` where the text [mentions](#mentions-in-a-message) users: `[{ userId, username }]`, the list the recipient's inbox gives with the message. A user a message mentions gets no notice. The sender keeps no copy: a message is in the recipient's inbox only.
 
 It's refused with `403` when:
 - the sender is [banned](#bans). A banned user can still be sent messages, and read them;
@@ -1666,7 +1680,7 @@ The response shape is:
 - `window` is the span of time the feed is of: `hours` back from when its first page was asked for.
 - `count` is the number of records in the page, and `truncated` whether the window holds more: `nextCursor` then gets the next page.
 - `records` holds the page's records as one list, in the feed's order, whatever their hashtags: most liked first in a `popular` feed, newest first in a `chronological` one, and in the order they were picked in an `engaged` one. The server has ordered the page, so show the list as it is: there's nothing to merge or to sort. Each record names the hashtag it's listed under, in `listedUnder`.
-- `ads` holds the page's [ads](#ads), each `{ adId, label, kind, imageUrl?, imageAlt?, text?, url?, position }`. Show an ad before the page's `position`th post (3, 10 or 17, counted from 1), with its `label` ("Sponsored"). `kind` is `text` or `image`, `imageUrl` an image ad's [image](#get-monetizationadsadidimage), `imageAlt` that image's [alt text](#alt-text) where the ad has one, and `url` the [link](#get-monetizationadsadidclick) to follow. Ads aren't counted in `count`.
+- `ads` holds the page's [ads](#ads), each `{ adId, label?, kind, imageUrl?, imageAlt?, text?, url?, position }`. Show an ad before the page's `position`th post (3, 10 or 17, counted from 1), with its `label` ("Sponsored") where it has one: an instance sends `label` only where it marks its ads ([below](#ads)). `kind` is `text` or `image`, `imageUrl` an image ad's [image](#get-monetizationadsadidimage), `imageAlt` that image's [alt text](#alt-text) where the ad has one, and `url` the [link](#get-monetizationadsadidclick) to follow. Ads aren't counted in `count`.
 
 Each record is `{ contentId, publisher: { userId, username }, mimeType, aiGenerated, comments, commentCount, preview, tags, likes, views, dislikes, moderated, listedUnder, createdAt, updatedAt }`:
 - `aiGenerated` is the publisher's declaration of whether the content was created with AI.
@@ -1825,7 +1839,7 @@ Each item is a record:
 | `enclosure` | On an image, a video or audio: the file's address and its `mimeType`. Its `length` is `0`, as a record doesn't say how large the file is. |
 
 - The text is the record's [preview](#previews), not the whole post: `link` leads to the rest.
-- Where the instance shows [ads](#ads) in feeds, the page's ads are items too, each before the record its `position` names. An ad's item is titled with its `label` ("Sponsored"), has its image and text as its `description`, links to the ad's `url` where it has one, and has the `guid` `ad:<adId>`. So an ad that takes several places, or is on several pages, is one item to a feed reader.
+- Where the instance shows [ads](#ads) in feeds, the page's ads are items too, each before the record its `position` names. An ad's item is titled with its `label` ("Sponsored") where the instance marks its ads ([below](#ads)), and otherwise with how the ad's text starts, or with nothing for an image ad that has no text. It has its image and text as its `description`, links to the ad's `url` where it has one, and has the `guid` `ad:<adId>`. So an ad that takes several places, or is on several pages, is one item to a feed reader.
 - An error is JSON, as [everywhere](#errors), whatever the `format`.
 
 
@@ -1973,6 +1987,12 @@ What it finds, and when:
 
 An instance can show ads, which its admins keep: in hashtag feeds (`MONETIZATION_FEED_ADS`) and at the end of a post (`MONETIZATION_POST_ADS`), both off by default ([CONFIG.md](CONFIG.md#monetization)). Where they're on, a page of [`GET /feed`](#get-feed) comes with `ads`, and [`GET /content/:contentId`](#get-contentcontentid) with `ad`. An ad that leads somewhere has a `url`, and that `url` is the endpoint below, not the link its admin gave it.
 
+Whether an ad is marked as one is a setting of its own, `MONETIZATION_SPONSORED_LABEL`, off by default too:
+
+- On, every ad comes with `label`: the word "Sponsored", in the language the request's `Accept-Language` header asks for, to show beside the ad.
+- Off, an ad has no `label`. It's still told from a post by where it is in the response (`ads` of a feed, `ad` of a post), so a client can mark it in its own words. In a feed read as [RSS](#feeds-as-rss), where an ad is an item among the posts', nothing marks it but its `guid`.
+- [`GET /rules`](#get-rules) gives the setting as `sponsoredLabel`, so a client knows which it is before it reads a feed.
+
 ### `GET /monetization/ads/:adId/click`
 
 An ad's link. It counts a click on the ad, then redirects to where the ad leads. A client doesn't build it: it sends a reader who follows an ad to the ad's `url`, which is this.
@@ -2062,7 +2082,7 @@ What else to know:
 
 ### `GET /rules`
 
-Gives the server's rules, its minimum age, what it says of content made with generative AI, what it does with post titles, the types of post it takes, how many posts it has, the email address to write to for support, and its modification disclosure. It needs no key, so a client can show all eight to someone before they register.
+Gives the server's rules, its minimum age, what it says of content made with generative AI, what it does with post titles, the types of post it takes, whether it marks its ads "Sponsored", how many posts it has, what it says of privacy, the email address to write to for support, and its modification disclosure. It needs no key, so a client can show all ten to someone before they register.
 
 ```bash
 curl localhost:3000/rules
@@ -2076,7 +2096,9 @@ curl localhost:3000/rules
   "genAi": "disclosure_required",
   "postTitles": "on_required",
   "postTypes": ["image", "video", "audio", "text", "link"],
+  "sponsoredLabel": false,
   "postCount": 1284,
+  "privacy": { "kind": "not_shared", "text": "Data stored in this instance will not be copied externally, exported, or sold", "updatedAt": "2026-11-20T10:00:00.000Z" },
   "rules": [
     { "ruleId": "0b7c0f5e-…", "position": 1, "text": "Be kind.", "createdAt": "2026-11-15T14:02:00.000Z", "updatedAt": "2026-11-15T14:02:00.000Z" },
     { "ruleId": "5e1a9d42-…", "position": 2, "text": "No spam.", "createdAt": "2026-11-15T14:03:00.000Z", "updatedAt": "2026-11-15T14:03:00.000Z" }
@@ -2094,7 +2116,9 @@ curl localhost:3000/rules
 | `genAi` | What the server says of content made with generative AI, which the server's operator sets (`GEN_AI`). It's always there, and one of three: `"disclosure_optional"` (it's allowed, and its author may declare that it was created with AI), which is what a server whose operator set none gives; `"disclosure_required"` (it's allowed, and its author has to declare it); `"not_allowed"` (it isn't allowed). It's the same word in every language, for a client to show in its own. The declaration is the `aiGenerated` a post is sent with ([`POST /store`](#post-store)), and a comment. The server doesn't hold anyone to it yet: whatever it says, a post or a comment is taken with the declaration or without it. No request changes it. |
 | `postTitles` | What the server does with post [titles](#titles), which the server's operator sets (`POST_TITLES`). It's always there, and one of three: `"on_required"` (every post has a title, and one sent without is refused), which is what a server whose operator set none gives; `"on_optional"` (a post has a title or not); `"off"` (no post has a title, and one sent with a title is refused). It's the same word in every language, for a client to show in its own, and to go by before it sends a post. Unlike `genAi`, the server holds every post to it ([`POST /store`](#post-store)). A title is at most 200 characters on every server. No request changes it. |
 | `postTypes` | The [types of post](#post-store) the server takes, which the server's operator sets (`POST_TYPE_TEXT`, `POST_TYPE_IMAGE`, `POST_TYPE_VIDEO`, `POST_TYPE_AUDIO`, `POST_TYPE_LINK`): a list of the ones that are on, of `"image"`, `"video"`, `"audio"`, `"text"` and `"link"`, always in that order. It's always there, and never empty: a server whose operator turned none off gives all five, and one that takes only pictures and links gives `["image", "link"]`. Each is the word a post is sent with as its `type`, the same in every language, for a client to show in its own, and to go by before it sends a post. Like `postTitles`, the server holds every post to it: a post of a type that isn't in the list is refused ([`POST /store`](#post-store)), and a comment comes with an image or a video only where the list has that type. No request changes it. |
+| `sponsoredLabel` | Whether the server marks its [ads](#ads) "Sponsored", which the server's operator sets (`MONETIZATION_SPONSORED_LABEL`): `true` or `false`. It's always there, and `false` on a server whose operator set none. `true`: every ad comes with a `label`, the word "Sponsored", in a feed ([`GET /feed`](#get-feed)) and with a post ([`GET /content/:contentId`](#get-contentcontentid)). `false`: ads come with no `label`, and nothing the server sends says which of what it shows is an ad but where it is in the response. It's the setting as it is, whether the server shows ads or not: one that shows none gives it too. No request changes it. |
 | `postCount` | How many posts the server has: a whole number, and `0` on a server with none. It's always there, and nobody sets it: the server counts them. It counts the posts anyone can read, each once, whatever its type and however many hashtags it has: a [repost](#post-repost) is no post of its own, and the server's entry for a [post on another server](#a-post-on-another-server) is one. A post that waits in the [moderation queue](#moderation) isn't counted until it's accepted. It's as of the compactor's last run, as feeds are: a new post is counted when it's in feeds, and a deleted one is out of the count by the run that deletes it. Each hashtag's own count is in [`GET /tags`](#get-tags). On a server that had posts before it counted them, it's short of those posts until its operator has run the reindex once ([IAC.md](IAC.md#upgrading-to-post-counts)). |
+| `privacy` | What the server says of the privacy of the data stored in it, which its admins choose ([`PUT /rules/privacy`](#keeping-the-rules)). It's one of two things, told apart by `kind`. `{ "kind": "not_shared", "text": "...", "updatedAt": "..." }` is the statement: `text` is "Data stored in this instance will not be copied externally, exported, or sold", in the language the request's `Accept-Language` header asks for, to show as it's written. `{ "kind": "policy", "url": "...", "updatedAt": "..." }` is a link to the server's privacy policy: `url` is an `http` or `https` address, the same in every language, which the server doesn't read. `updatedAt` is when an admin last changed what the server says. `null` on a server whose admins have chosen neither, which says nothing of privacy: show nothing in its place. It's the admins' statement: the server holds nobody to it. |
 | `rules` | Every rule, in the order the admins gave them. It's the whole list: there are no pages, and a server has at most 100. `[]` where there are none. |
 | `rules[].createdAt`, `rules[].updatedAt` | When the rule was added, and when its text or its place was last changed. A rule that moved only because another was added, moved or removed keeps its `updatedAt`. |
 
@@ -2102,15 +2126,18 @@ The server gives the rules and does nothing else with them: no post is checked a
 
 ### Keeping the rules
 
-Admins add, change and remove rules. These authenticate as the other write endpoints do; anyone else gets `403`.
+Admins add, change and remove rules, and choose what the server says of privacy. These authenticate as the other write endpoints do; anyone else gets `403`.
 
 | Endpoint | What it does |
 | --- | --- |
 | `POST /rules` | `{ "text": "...", "position": 2 }` adds a rule: `201` with the rule, as `GET /rules` gives it. `text` is 1 to 2,000 characters, once the spaces around it are removed. `position` is optional: without it the rule goes at the end, and with it, at that place, moving the rules from there on down by one. A position past the end is the end. A server that already has 100 rules gets `409`. |
 | `PATCH /rules/:ruleId` | `{ "text": "...", "position": 1 }`, either or both: changes the rule's text, moves it to that place, or both, and returns the rule. With neither, `400`. A rule that's already what the request asks for is left as it is. |
 | `DELETE /rules/:ruleId` | Removes the rule: `{ ruleId, wasThere }`. The rules after it move up by one. |
+| `PUT /rules/privacy` | Sets what the server says of privacy, and returns it as `GET /rules` gives it, as `privacy`. `{ "kind": "not_shared" }` is the statement that the data stored in the instance will not be copied externally, exported, or sold. `{ "kind": "policy", "url": "https://example.com/privacy" }` is a link to the server's privacy policy: `url` is an `http` or `https` address of at most 2,048 characters, kept as a URL parser writes it. Either takes the place of the other. What the server already says is left as it is, `updatedAt` included. |
 
-A rule that doesn't exist gets `404` from `PATCH`, and `wasThere: false` from `DELETE`. A `ruleId` that isn't an id, an empty or too long `text`, or a `position` that isn't a whole number from 1 gets `400`.
+A rule that doesn't exist gets `404` from `PATCH`, and `wasThere: false` from `DELETE`. A `ruleId` that isn't an id, an empty or too long `text`, or a `position` that isn't a whole number from 1 gets `400`. So does a `kind` that is neither of the two, and a `policy` without a `url`, or with one that isn't an `http` or `https` address.
+
+Until an admin sets it, the server says nothing of privacy (`privacy` is `null`). Once it's set, no request takes it back to that: it's one of the two from then on.
 
 ### A hashtag's rules
 

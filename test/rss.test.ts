@@ -181,4 +181,22 @@ describe('a feed as RSS', () => {
     expect(found[0]).not.toContain('<link>');
     expect(one(found[0]!, 'description')).toBe(`<p><img src="${image.imageUrl}" alt="A cup"></p>`);
   });
+
+  it('titles an ad that has no label with how its text starts, as it is written, and one with no text with nothing', () => {
+    const ad = (over: Partial<FeedAd>): FeedAd => ({ adId: 'ad-1', kind: 'text', position: 1, ...over });
+    const itemsOf = (...ads: FeedAd[]) => {
+      const xml = render([record()], { ads });
+      expectWellFormed(xml);
+      return items(xml);
+    };
+    const [text] = itemsOf(ad({ text: '  Fresh *coffee*,\ntwo streets <away>  ' }));
+    // An ad's text is plain: nothing in it is formatting to leave out.
+    expect(one(text!, 'title')).toBe('Fresh *coffee*, two streets <away>');
+    expect(one(text!, 'description')).toBe('<p>  Fresh *coffee*,\ntwo streets &lt;away&gt;  </p>');
+    const [long] = itemsOf(ad({ text: 'x'.repeat(101) }));
+    expect(one(long!, 'title')).toBe(`${'x'.repeat(100)}…`);
+    const [image] = itemsOf(ad({ kind: 'image', imageUrl: `${BASE}/monetization/ads/ad-1/image` }));
+    expect(image).not.toContain('<title>');
+    expect(one(image!, 'description')).toBe(`<p><img src="${BASE}/monetization/ads/ad-1/image" alt=""></p>`);
+  });
 });

@@ -6,12 +6,12 @@
 
 ## What was measured
 
-- **When:** 2026-11-26 05:40 UTC. 137,127 requests were counted.
-- **Code:** Evieverse 0.1.0, commit `9bfb9e8`.
-- **Server:** the server and its compactor, in one container that may use 2 CPUs and 2 GB of memory, with no swap (Linux 6.10.14-linuxkit, Node v22.23.5). The most the two used over a load was 1.96 CPUs, and the most memory they held was 432 MB. The server runs from source, as `npm run dev` runs it, and the compactor as its own program beside it (`npm run compact`), with every setting at its [default](docs/CONFIG.md): SQLite in a file, content and summaries in a directory, and the feed index in a Valkey server, which has a container of its own whose CPUs and memory are not counted here. Its files are on a Docker volume, which took 2.10 ms to flush a small file. It logs every request, as a server does, to nowhere. Four settings differ, without which there would be no load to measure: users post and comment as often as they like (`POST_RATE_LIMIT_PER_MINUTE=0`, `COMMENTS_PER_MINUTE=0`), and read feeds as often as they ask, however many at once, as the load comes from one address (`FEED_RATE_LIMIT_PER_MINUTE=0`, `FEED_MAX_CONCURRENT=0`).
+- **When:** 2026-11-27 11:19 UTC. 115,973 requests were counted.
+- **Code:** Evieverse 0.1.0, commit `9e8717e`.
+- **Server:** the server and its compactor, in one container that may use 2 CPUs and 2 GB of memory, with no swap (Linux 6.10.14-linuxkit, Node v22.23.5). The most the two used over a load was 1.99 CPUs, and the most memory they held was 519 MB. The server runs from source, as `npm run dev` runs it, and the compactor as its own program beside it (`npm run compact`), with every setting at its [default](docs/CONFIG.md): SQLite in a file, content and summaries in a directory, and the feed index in a Valkey server, which has a container of its own whose CPUs and memory are not counted here. Its files are on a Docker volume, which took 1.17 ms to flush a small file. It logs every request, as a server does, to nowhere. Four settings differ, without which there would be no load to measure: users post and comment as often as they like (`POST_RATE_LIMIT_PER_MINUTE=0`, `COMMENTS_PER_MINUTE=0`), and read feeds as often as they ask, however many at once, as the load comes from one address (`FEED_RATE_LIMIT_PER_MINUTE=0`, `FEED_MAX_CONCURRENT=0`).
 - **Data:** 2,000 posts under 39 hashtags by 626 users, spread over the last 30 days with the newest days the fullest, with 8,679 likes and 500 comments. They are the [testbed](testbed)'s made-up posts, and the same on every run.
 - **Load:** 50 HTTP connections from a second container, over Docker's network, opened before a load starts and kept open, each sending its next request as soon as its last is answered, for 10 seconds a load, after 2 seconds of the same requests that aren't counted. Every request says it takes compressed responses (`Accept-Encoding: gzip, deflate, br`), as a browser's does. The connections belong to 4 threads, and their container has 4 CPUs of its own, so sending requests takes none of the server's.
-- **Machine:** Intel(R) Xeon(R) W-2140B CPU @ 3.20GHz, 16 cores, 32 GB of memory, Darwin 24.6.0 (x64). Its load average was 5.9 when the run started, so it had other work to do at the same time. Docker 27.4.0 (Docker Desktop) runs both containers, and has 16 of the machine's CPUs and 7.7 GB of its memory to run them with.
+- **Machine:** Intel(R) Xeon(R) W-2140B CPU @ 3.20GHz, 16 cores, 32 GB of memory, Darwin 24.6.0 (x64). Its load average was 4.8 when the run started, so it had other work to do at the same time. Docker 27.4.0 (Docker Desktop) runs both containers, and has 16 of the machine's CPUs and 7.7 GB of its memory to run them with.
 
 ## Results
 
@@ -21,24 +21,24 @@ Times are from sending a request to the end of its response. *p50*, *p90* and *p
 
 | Request | What it is | Requests/s | Mean | p50 | p90 | p99 | Max | CPUs | Memory | Response |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `GET /health` | Reads nothing: what answering a request costs by itself. | 4,583 | 10.9 ms | 8.87 ms | 17.1 ms | 35.8 ms | 228 ms | 1.05 | 211 MB | 11 B |
-| `GET /feed?tags=news` | One hashtag's most liked posts of the past 24 hours, a page of up to 50. | 266 | 188 ms | 170 ms | 224 ms | 870 ms | 876 ms | 1.64 | 242 MB | 5.3 KB |
-| `GET /feed?tags=news,tech,sports&hours=168&algorithm=chronological` | Three hashtags' posts of the past week, newest first, a page of up to 50. | 292 | 170 ms | 168 ms | 201 ms | 292 ms | 329 ms | 1.63 | 256 MB | 6.5 KB |
-| `GET /feed?tags=<hashtag>&hours=720&limit=100` | A hashtag's most liked posts of the past 30 days, a page of up to 100, of each of the 39 hashtags in turn. | 262 | 191 ms | 190 ms | 242 ms | 288 ms | 334 ms | 1.50 | 261 MB | 6.1 KB |
-| `GET /feed/following?userId=<userId>` | The newest posts of the 26 users one user follows, a page of up to 50, read with that user's key. | 294 | 169 ms | 166 ms | 199 ms | 236 ms | 291 ms | 1.62 | 262 MB | 7.1 KB |
-| `GET /content/<contentId>` | A post, of each of the 2,000 in turn. | 739 | 67.6 ms | 65.3 ms | 78.7 ms | 97.8 ms | 107 ms | 1.15 | 262 MB | 579 B |
-| `GET /content/<contentId>/raw` | A picture's file, of each of the 163 pictures in turn. | 670 | 74.4 ms | 72.4 ms | 87.2 ms | 106 ms | 123 ms | 1.40 | 262 MB | 33.5 KB |
-| `GET /content/<contentId>/comments` | The 20 comments on a post, of each of the 25 posts that have comments in turn. | 504 | 99.2 ms | 96.7 ms | 116 ms | 144 ms | 149 ms | 1.50 | 271 MB | 1.7 KB |
-| `GET /tags` | The hashtags posts have used, most recently active first. | 1,870 | 26.7 ms | 25.6 ms | 30.3 ms | 50.9 ms | 87.7 ms | 1.02 | 270 MB | 559 B |
-| `GET /users/<userId>` | A user's profile, of each of those who post or read in turn. | 1,706 | 29.3 ms | 28.4 ms | 32.7 ms | 57.5 ms | 106 ms | 1.01 | 271 MB | 236 B |
+| `GET /health` | Reads nothing: what answering a request costs by itself. | 3,934 | 12.7 ms | 11.4 ms | 18.2 ms | 32.1 ms | 123 ms | 1.14 | 228 MB | 11 B |
+| `GET /feed?tags=news` | One hashtag's most liked posts of the past 24 hours, a page of up to 50. | 172 | 285 ms | 269 ms | 356 ms | 494 ms | 515 ms | 1.66 | 255 MB | 5.1 KB |
+| `GET /feed?tags=news,tech,sports&hours=168&algorithm=chronological` | Three hashtags' posts of the past week, newest first, a page of up to 50. | 164 | 301 ms | 264 ms | 425 ms | 717 ms | 746 ms | 1.65 | 254 MB | 6.3 KB |
+| `GET /feed?tags=<hashtag>&hours=720&limit=100` | A hashtag's most liked posts of the past 30 days, a page of up to 100, of each of the 39 hashtags in turn. | 169 | 294 ms | 316 ms | 402 ms | 495 ms | 568 ms | 1.71 | 258 MB | 5.6 KB |
+| `GET /feed/following?userId=<userId>` | The newest posts of the 26 users one user follows, a page of up to 50, read with that user's key. | 272 | 183 ms | 181 ms | 206 ms | 234 ms | 255 ms | 1.56 | 268 MB | 6.5 KB |
+| `GET /content/<contentId>` | A post, of each of the 2,000 in turn. | 725 | 69.0 ms | 65.0 ms | 77.1 ms | 168 ms | 250 ms | 1.17 | 269 MB | 622 B |
+| `GET /content/<contentId>/raw` | A picture's file, of each of the 163 pictures in turn. | 660 | 75.6 ms | 69.4 ms | 84.6 ms | 159 ms | 309 ms | 1.39 | 269 MB | 33.5 KB |
+| `GET /content/<contentId>/comments` | The 20 comments on a post, of each of the 25 posts that have comments in turn. | 523 | 96.8 ms | 90.7 ms | 118 ms | 156 ms | 235 ms | 1.54 | 268 MB | 1.7 KB |
+| `GET /tags` | The hashtags posts have used, most recently active first. | 1,594 | 31.4 ms | 29.6 ms | 36.6 ms | 63.8 ms | 125 ms | 1.03 | 267 MB | 702 B |
+| `GET /users/<userId>` | A user's profile, of each of those who post or read in turn. | 1,522 | 32.9 ms | 29.6 ms | 38.5 ms | 108 ms | 229 ms | 1.04 | 268 MB | 253 B |
 
 ### Writes
 
 | Request | What it is | Requests/s | Mean | p50 | p90 | p99 | Max | CPUs | Memory | Response |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `POST /store` | A new post: a text of 90 to 200 words mostly, sometimes a link or a picture, under two or three hashtags. | 197 | 254 ms | 233 ms | 351 ms | 666 ms | 731 ms | 1.83 | 277 MB | 541 B |
-| `POST /like` | A user's first like of a post. | 497 | 101 ms | 100 ms | 133 ms | 198 ms | 283 ms | 1.33 | 278 MB | 85 B |
-| `POST /content/<contentId>/comments` | A new comment of a few sentences on a post, on one of 200 posts. | 340 | 147 ms | 139 ms | 188 ms | 292 ms | 321 ms | 1.90 | 298 MB | 440 B |
+| `POST /store` | A new post: a text of 90 to 200 words mostly, sometimes a link or a picture, under two or three hashtags. | 187 | 269 ms | 226 ms | 422 ms | 694 ms | 991 ms | 1.83 | 274 MB | 356 B |
+| `POST /like` | A user's first like of a post. | 465 | 108 ms | 101 ms | 148 ms | 293 ms | 407 ms | 1.33 | 288 MB | 85 B |
+| `POST /content/<contentId>/comments` | A new comment of a few sentences on a post, on one of 200 posts. | 329 | 152 ms | 150 ms | 188 ms | 223 ms | 247 ms | 1.77 | 288 MB | 440 B |
 
 ### A mix of requests
 
@@ -46,7 +46,7 @@ What is sent, by share of the requests: 60% feeds (of each hashtag in turn: its 
 
 | Requests/s | Mean | p50 | p90 | p99 | Max | CPUs | Memory |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 280 | 178 ms | 170 ms | 297 ms | 383 ms | 669 ms | 1.96 | 288 MB |
+| 196 | 252 ms | 324 ms | 453 ms | 835 ms | 887 ms | 1.97 | 292 MB |
 
 ### More connections
 
@@ -54,11 +54,11 @@ The same mix, with fewer and with more connections sending it. The row of 50 con
 
 | Connections | Requests/s | Mean | p50 | p90 | p99 | Max | CPUs | Memory |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 220 | 4.53 ms | 4.07 ms | 6.92 ms | 15.4 ms | 59.9 ms | 1.89 | 289 MB |
-| 10 | 269 | 37.1 ms | 34.0 ms | 61.6 ms | 110 ms | 355 ms | 1.96 | 291 MB |
-| 50 | 280 | 178 ms | 170 ms | 297 ms | 383 ms | 669 ms | 1.96 | 288 MB |
-| 100 | 348 | 285 ms | 263 ms | 481 ms | 634 ms | 1.08 s | 1.68 | 299 MB |
-| 500 | 376 | 1.28 s | 1.22 s | 2.07 s | 2.61 s | 4.75 s | 1.52 | 366 MB |
+| 1 | 103 | 9.74 ms | 11.4 ms | 16.5 ms | 26.3 ms | 105 ms | 1.76 | 304 MB |
+| 10 | 117 | 84.9 ms | 97.6 ms | 164 ms | 236 ms | 284 ms | 1.95 | 307 MB |
+| 50 | 196 | 252 ms | 324 ms | 453 ms | 835 ms | 887 ms | 1.97 | 292 MB |
+| 100 | 173 | 564 ms | 788 ms | 931 ms | 1.13 s | 1.19 s | 1.99 | 303 MB |
+| 500 | 295 | 1.62 s | 2.19 s | 2.76 s | 3.05 s | 3.15 s | 1.70 | 393 MB |
 
 ## Reading the numbers
 

@@ -73,3 +73,12 @@ services:
     command: ['compactor']
     healthcheck:
       disable: true
+
+  # The job runner: the same image and settings, running the scheduled jobs (src/jobs.ts) instead of the
+  # API. It stays up and runs each job when it is due, which today is the engagement scores and payouts of a
+  # server that offers creator incentives (MONETIZATION_INCENTIVES). One is enough, and more do no harm.
+  jobs:
+    extends: app-s3
+    command: ['node', 'dist/jobs.js']
+    healthcheck:
+      disable: true

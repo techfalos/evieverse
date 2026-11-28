@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url';
 import type { LightMyRequestResponse } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
-import { excerptOf, MAX_MESSAGE_CHARS } from '../src/inbox.js';
+import { parseFormatted } from '../src/format.js';
+import { excerptOf, MAX_MESSAGE_CHARS, mentionsOf, storedMentions } from '../src/inbox.js';
 import { loadLanguages } from '../src/language.js';
 import { setAdmin } from '../src/moderation/policy.js';
 import { as, BASE_ENV, createTestContext, requests, TARGETS, type TestContext, type User } from './helpers.js';
@@ -19,6 +20,7 @@ type Item = {
   kind: string;
   from?: { userId: string; username: string } | null;
   text: string;
+  mentions?: { userId: string; username: string }[];
   contentId?: string;
   tag?: string;
   excerpt?: string;
@@ -48,6 +50,22 @@ describe('the excerpt of a post in a notice', () => {
     expect([...long]).toHaveLength(200);
     expect(long).toBe(`${'😀'.repeat(199)}…`);
     expect(excerptOf({ preview: { kind: 'text', text: 'a'.repeat(200) } })).toBe('a'.repeat(200));
+  });
+});
+
+describe('the mentions of a message, as its row holds them', () => {
+  it('are a list of users, null for none, and none for what is no list of them', () => {
+    const mentions = [
+      { userId: 'id-of-ann', username: 'ann' },
+      { userId: 'id-of-ann-lee', username: 'Ann "Lee"' },
+    ];
+    expect(storedMentions([])).toBeNull();
+    expect(mentionsOf(storedMentions(mentions))).toEqual(mentions);
+    // Nothing but who and by what name.
+    expect(storedMentions([{ ...mentions[0]!, extra: true } as (typeof mentions)[number]])).toBe('[{"userId":"id-of-ann","username":"ann"}]');
+    expect(mentionsOf(null)).toEqual([]);
+    for (const stored of ['', 'not json', 'null', '{}', '"ann"', '[1, null, "ann", {"userId": 1, "username": "ann"}, {"userId": "id-of-ann"}]']) expect(mentionsOf(stored), stored).toEqual([]);
+    expect(mentionsOf('[{"userId": "id-of-ann", "username": "ann", "admin": true}, 7]')).toEqual([mentions[0]]);
   });
 });
 
@@ -140,6 +158,70 @@ for (const target of TARGETS) {
       const longest = 'é'.repeat(MAX_MESSAGE_CHARS);
       ok(await send(alice, bob, longest), 201);
       expect(await texts(bob)).toEqual([longest]);
+    });
+
+    it('takes a message as a formatted text: as written, with whom it mentions, who are told nothing', async () => {
+      ctx = await createTestContext(target);
+      const alice = await ctx.register('alice');
+      const bob = await ctx.register('bob');
+      const annLee = await ctx.register('Ann Lee');
+      const from = { userId: alice.userId, username: 'alice' };
+      const mentions = [
+        { userId: annLee.userId, username: 'Ann Lee' },
+        { userId: bob.userId, username: 'bob' },
+      ];
+
+      // Whom it mentions, in the order it first names them: not who isn't a user, nor a name in code.
+      const source = '**Ask** @Ann Lee, not @nobody: [her post](https://example.com/a_(b)).\n\n- <b>one</b>\n- `@alice` and @bob, @bob';
+      const sent = ok(await send(alice, bob, `  ${source}\n`), 201);
+      const sentAt = now();
+      expect(sent).toEqual({ messageId: expect.any(String), to: { userId: bob.userId, username: 'bob' }, mentions, sentAt });
+      // The text is as it was sent, its formatting part of it, and is read with the mentions it came with.
+      const [message] = (await inbox(bob)).inbox;
+      expect(message).toEqual({ messageId: sent.messageId, kind: 'message', from, text: source, mentions, sentAt, readAt: null });
+      expect(parseFormatted(message!.text, message!.mentions)).toEqual([
+        {
+          type: 'paragraph',
+          children: [
+            { type: 'bold', children: [{ type: 'text', text: 'Ask' }] },
+            { type: 'text', text: ' ' },
+            { type: 'mention', ...mentions[0] },
+            { type: 'text', text: ', not @nobody: ' },
+            { type: 'link', url: 'https://example.com/a_(b)', children: [{ type: 'text', text: 'her post' }] },
+            { type: 'text', text: '.' },
+          ],
+        },
+        {
+          type: 'list',
+          ordered: false,
+          start: 1,
+          items: [
+            [{ type: 'text', text: '<b>one</b>' }],
+            [{ type: 'code', text: '@alice' }, { type: 'text', text: ' and ' }, { type: 'mention', ...mentions[1] }, { type: 'text', text: ', ' }, { type: 'mention', ...mentions[1] }],
+          ],
+        },
+      ]);
+
+      // A mention in a message is a link and nothing more: it is the recipient's alone to read, and nobody is told of it.
+      expect((await inbox(annLee)).inbox).toEqual([]);
+      expect(await notices(bob)).toEqual([]);
+      expect((await inbox(alice)).inbox).toEqual([]);
+
+      // One that mentions nobody says nothing of mentions, and no text is refused for its formatting.
+      const plain = ok(await send(alice, bob, '**never closed, [no link](javascript:alert(1)), mail@bob.example and \\@bob'), 201);
+      expect(plain).toEqual({ messageId: expect.any(String), to: { userId: bob.userId, username: 'bob' }, sentAt: now() });
+      expect((await inbox(bob)).inbox[0]).toEqual({ messageId: plain.messageId, kind: 'message', from, text: '**never closed, [no link](javascript:alert(1)), mail@bob.example and \\@bob', sentAt: now(), readAt: null });
+
+      // A user whose account is closed is nobody to mention, and a name is its user's to the letter.
+      ok(await req(annLee, 'DELETE', `/users/${annLee.userId}`));
+      ok(await send(alice, bob, 'Where is @Ann Lee, @Bob?'), 201);
+      expect((await inbox(bob)).inbox[0]).not.toHaveProperty('mentions');
+      // What an earlier message said of her stays as it was sent.
+      expect((await inbox(bob)).inbox.at(-1)).toMatchObject({ messageId: sent.messageId, mentions });
+
+      // A message from before messages had mentions has none, and so has a row that holds something else.
+      await ctx.db.updateTable('inbox').set({ mentions: '{"userId":"x"}' }).where('id', '=', sent.messageId).execute();
+      expect((await inbox(bob)).inbox.at(-1)).toEqual({ messageId: sent.messageId, kind: 'message', from, text: source, sentAt, readAt: null });
     });
 
     it("keeps an inbox its owner's: only they read it, mark it read and delete from it", async () => {

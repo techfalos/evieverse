@@ -24,6 +24,12 @@ import type { Mention, Mentioning } from './mentions.types.js';
  * mentions MAX_MENTIONS users at most, and whatever it names after those is text.
  *
  * Who is told, and when, is in notifyMentions.
+ *
+ * A message one user sends another (routes/inbox.ts) mentions users too, and does the second of
+ * the two things alone. Whom it mentions is found the same way as it is sent, kept in its row
+ * (`inbox.mentions`) and given with it, so that its text is read with them and each is a link.
+ * Nobody is told: a message is its recipient's alone to read, so a user it names has nothing to
+ * be told of, and the recipient has the message itself.
  */
 
 /** The most users one text mentions. What it names after them mentions nobody, and is the text it is written with. */

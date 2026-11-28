@@ -481,9 +481,10 @@ CREATE TABLE server_rules (
 
 -- monetization: the ads the server shows, which its admins keep (/monetization/ads) and nobody else
 -- writes. An ad is shown in hashtag feeds (MONETIZATION_FEED_ADS) and at the end of a post
--- (MONETIZATION_POST_ADS), each only where the server turns it on, and always with the word
--- "Sponsored". Feeds never read this table: each compactor run copies the ads that haven't ended
--- to Redis, where feeds and posts read them, so a change here shows after the next run.
+-- (MONETIZATION_POST_ADS), each only where the server turns it on, and with the word "Sponsored"
+-- only where the server turns that on too (MONETIZATION_SPONSORED_LABEL). Feeds never read this
+-- table: each compactor run copies the ads that haven't ended to Redis, where feeds and posts read
+-- them, so a change here shows after the next run.
 --
 -- kind: 'text' or 'image'. A text ad is its text. An image ad is an image, whose bytes are at
 --   ads/<id> in the content store, with an optional caption in text. An ad keeps its kind.

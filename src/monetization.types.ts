@@ -21,8 +21,11 @@ export interface PublishedAd {
 /** An ad as a response carries it. */
 export interface AdRecord {
   adId: string;
-  /** "Sponsored", in the language the request is answered in: what discloses that this is an ad. */
-  label: string;
+  /**
+   * "Sponsored", in the language the request is answered in: what discloses that this is an ad.
+   * Absent unless the server marks its ads (MONETIZATION_SPONSORED_LABEL).
+   */
+  label?: string;
   kind: AdKind;
   /** An image ad's image. */
   imageUrl?: string;

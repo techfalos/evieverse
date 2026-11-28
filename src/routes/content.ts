@@ -143,7 +143,8 @@ export function contentRoutes(app: FastifyInstance, { db, config, content, ads, 
    * that has one where the server's titles are on (POST_TITLES, see shownTitle), the preview, the
    * whole text or caption, and hashtags. `status: "pending_review"` on content that waits in the
    * moderation queue. Who may read it is in loadReadable. `ad`, last, is the ad to show at the
-   * end of the post (see postAd); content that waits in the moderation queue has none.
+   * end of the post (see postAd), with its `label`, "Sponsored", only where the server marks its
+   * ads (MONETIZATION_SPONSORED_LABEL); content that waits in the moderation queue has none.
    *
    * `mentions`, on a post whose text or caption mentions users (src/mentions.ts): each with the
    * name the text has them by. The text and the preview are read with them, to show each
@@ -242,7 +243,7 @@ export function contentRoutes(app: FastifyInstance, { db, config, content, ads, 
           ...(row.origin_gone_at !== null && { goneAt: iso(Number(row.origin_gone_at)), deleteAfter: iso(Number(row.origin_gone_at) + config.reposts.goneDays * DAY) }),
         },
       }),
-      ...(ad && { ad: adRecord(ad, say(req, msg('ad.sponsored')), config.publicBaseUrl) }),
+      ...(ad && { ad: adRecord(ad, config.monetization.sponsoredLabel ? say(req, msg('ad.sponsored')) : undefined, config.publicBaseUrl) }),
     };
   });
 

@@ -11,9 +11,10 @@ import { badRequest, forbidden, HttpError, notFound, tooManyRequests } from '../
 import { say } from '../http/language.js';
 import { listPage, listQuery } from '../http/listCursor.js';
 import { Credentials, Flag, ListQuery } from '../http/schemas.js';
-import { inboxItem, MAX_MESSAGE_CHARS, MESSAGE } from '../inbox.js';
+import { inboxItem, MAX_MESSAGE_CHARS, MESSAGE, storedMentions } from '../inbox.js';
 import { msg } from '../language.js';
 import type { Message } from '../language.types.js';
+import { resolveMentions } from '../mentions.js';
 import { refuseBanned } from '../moderation/policy.js';
 import { iso, MINUTE } from '../time.js';
 
@@ -24,7 +25,7 @@ const MessageParams = z.object({ userId: z.string().uuid(), messageId: z.string(
 /** The path of a block: the user who blocks, and the user they block. */
 const BlockParams = z.object({ userId: z.string().uuid(), blockedId: z.string().uuid() });
 
-/** The body of POST /messages: who's sending, whom to, and the text, which is 1 to MAX_MESSAGE_CHARS characters without the spaces around it. */
+/** The body of POST /messages: who's sending, whom to, and the text, which is a formatted text (src/format.ts) of 1 to MAX_MESSAGE_CHARS characters as written, without the spaces around it. */
 const SendBody = Credentials.extend({
   /** Whom the message is for. */
   to: z.string().uuid(),
@@ -49,6 +50,10 @@ const UnreadQuery = z.object({ unread: Flag.optional() });
  * whom they choose (`user_blocks`), and no message then goes between the two, either way. Neither
  * touches notices, which every user gets. A banned user sends no messages (see refuseBanned), but is
  * sent them, and reads their inbox.
+ *
+ * A message's text is a formatted text, in the format a post's text and a comment's are in
+ * (src/format.ts): it is stored as it was sent, and given so, with the users it mentions beside
+ * it (`mentions`), as a comment's are. No message is refused for its formatting.
  *
  * Messages are one of the things a block stops: what else it does is in src/blocks.ts.
  */
@@ -84,6 +89,11 @@ export function inboxRoutes(app: FastifyInstance, { db, config, hot, follows, no
    * A user sends at most `inbox.messagesPerMinute` a minute, counted in Redis as upload links are,
    * and only once the message is known to be one the recipient takes.
    *
+   * The text mentions users as a comment's does, by `@` and their name: whom it mentions is found
+   * as it is sent (resolveMentions), kept in the message's row, and given with the message as
+   * `mentions`, which its text is read with, here and in the inbox. Unlike a comment's, a
+   * message's mentions tell nobody: a user it names isn't sent it, and gets no notice of it.
+   *
    * A block or a setting changed while a message is being sent may not stop it: they apply to the
    * messages sent after them.
    */
@@ -108,23 +118,26 @@ export function inboxRoutes(app: FastifyInstance, { db, config, hot, follows, no
       const seconds = Math.max(1, Math.ceil(ttlMs / 1000));
       if (count > messagesPerMinute) throw tooManyRequests(msg('message.rate_limited', { count: seconds }), seconds);
     }
+    // Whom the text mentions, by the names it has them by: what it is read with, by whoever shows it.
+    const mentions = await resolveMentions(db, body.text);
     const messageId = randomUUID();
     const sentAt = now();
     await db
       .insertInto('inbox')
-      .values({ id: messageId, user_id: recipient.id, kind: MESSAGE, sender_id: sender.id, content_id: null, tag: null, body: body.text, created_at: sentAt, read_at: null })
+      .values({ id: messageId, user_id: recipient.id, kind: MESSAGE, sender_id: sender.id, content_id: null, tag: null, body: body.text, mentions: storedMentions(mentions), created_at: sentAt, read_at: null })
       .execute();
-    return reply.status(201).send({ messageId, to: { userId: recipient.id, username: recipient.username }, sentAt: iso(sentAt) });
+    return reply.status(201).send({ messageId, to: { userId: recipient.id, username: recipient.username }, ...(mentions.length > 0 && { mentions }), sentAt: iso(sentAt) });
   });
 
   // The inbox.
 
   /**
    * The caller's inbox, newest first, a page at a time, with how many of all of it are unread. A
-   * message has who wrote it and its text. A notice has its kind, the post and hashtag it is about,
-   * the start of that post, and what it says in the reader's language. The notice of a mention
-   * has who mentioned the user too, the comment it is in if it is in one, and the start of the
-   * text that mentions them (see inboxItem). Reading the list marks nothing as read:
+   * message has who wrote it, its text as it was sent, which is a formatted text, and the users
+   * the text mentions, where it mentions any. A notice has its kind, the post and hashtag it is
+   * about, the start of that post, and what it says in the reader's language. The notice of a
+   * mention has who mentioned the user too, the comment it is in if it is in one, and the start
+   * of the text that mentions them (see inboxItem). Reading the list marks nothing as read:
    * POST /users/:userId/inbox/read does.
    */
   app.get('/users/:userId/inbox', async (req) => {
@@ -135,7 +148,7 @@ export function inboxRoutes(app: FastifyInstance, { db, config, hot, follows, no
     let query = db
       .selectFrom('inbox')
       .leftJoin('users', 'users.id', 'inbox.sender_id')
-      .select(['inbox.id', 'inbox.kind', 'inbox.sender_id', 'users.username', 'inbox.content_id', 'inbox.comment_id', 'inbox.tag', 'inbox.body', 'inbox.created_at', 'inbox.read_at'])
+      .select(['inbox.id', 'inbox.kind', 'inbox.sender_id', 'users.username', 'inbox.content_id', 'inbox.comment_id', 'inbox.tag', 'inbox.body', 'inbox.mentions', 'inbox.created_at', 'inbox.read_at'])
       .where('inbox.user_id', '=', userId);
     if (unread !== undefined) query = query.where('inbox.read_at', unread ? 'is' : 'is not', null);
     const [{ rows, nextCursor }, unreadCount] = await Promise.all([

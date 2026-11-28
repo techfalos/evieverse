@@ -7,8 +7,9 @@ import type { Part } from './supervisor.types.js';
 
 /**
  * A whole server in one container (the `standalone` target of the Dockerfile): Valkey, which
- * holds the feed index, the API (server.ts) and the compactor (compactor/src/main.rs), as three
- * processes this one starts, in that order, and ends together (see supervise). When one of them
+ * holds the feed index, the API (server.ts), the job runner (jobs.ts) and the compactor
+ * (compactor/src/main.rs), as four processes this one starts, in that order, and ends together
+ * (see supervise). When one of them
  * ends, the others are stopped and this exits with 1, so the container ends, and Docker starts it
  * again where it is told to (`--restart unless-stopped`). SIGINT and SIGTERM stop them all, and
  * this then exits with 0.
@@ -21,8 +22,8 @@ import type { Part } from './supervisor.types.js';
  * these finds it (`docker exec ... compactor --rebuild --once`). With REDIS_URL set to anything
  * else, the server uses the Redis or Valkey that names, and none is started here.
  *
- * The API and the compactor read their settings from the same environment, so they share the
- * database and the stores: SQLite and the content's files on the volume, unless the settings
+ * The API, the job runner and the compactor read their settings from the same environment, so
+ * they share the database and the stores: SQLite and the content's files on the volume, unless the settings
  * say otherwise (DB_DIALECT and DATABASE_URL, CONTENT_SCHEME and CONTENT_OPTIONS).
  */
 
@@ -55,13 +56,15 @@ if (redisUrl === OWN_VALKEY) {
   parts.push({ name: 'valkey', command: 'valkey-server', args, ready: (signal) => answering('127.0.0.1', VALKEY_PORT, signal) });
 }
 
-/** What the API and the compactor are started with: this process's environment, and where Redis is. */
+/** What the API, the job runner and the compactor are started with: this process's environment, and where Redis is. */
 const env = { ...process.env, REDIS_URL: redisUrl };
-// The API first: it brings the schema up to date as it starts, which the compactor waits for.
+// The API first: it brings the schema up to date as it starts, which the job runner and the compactor wait for.
 parts.push({ name: 'server', command: process.execPath, args: [fileURLToPath(new URL('./server.js', import.meta.url))], env });
+// The job runner, which stays up and runs the scheduled jobs as they come due (src/jobs/scheduler.ts): none, on a server whose settings turn them all off.
+parts.push({ name: 'jobs', command: process.execPath, args: [fileURLToPath(new URL('./jobs.js', import.meta.url))], env });
 parts.push({ name: 'compactor', command: compactorPath(), args: [], env });
 
-/** The three, running. */
+/** All of them, running. */
 const running = supervise(parts, { log: (line) => log.info(line) });
 for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => running.stop(`${signal}: shutting down`));
 process.exit(await running.done);

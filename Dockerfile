@@ -2,9 +2,10 @@
 #
 #   docker build .                       what a deployment with a Redis and a database of its own runs, in
 #                                        one container for each role: the API (the default command), a
-#                                        function (dist/functions/*.js) or the compactor (`compactor`)
-#   docker build --target standalone .   a whole server in one container: the API, the compactor and a
-#                                        Valkey of its own (src/standalone.ts)
+#                                        function (dist/functions/*.js), the compactor (`compactor`) or
+#                                        the job runner (`node dist/jobs.js`, or with `--once` on a schedule)
+#   docker build --target standalone .   a whole server in one container: the API, the compactor, the job
+#                                        runner and a Valkey of its own (src/standalone.ts)
 #
 # Both are the `runtime` stage below with another command, so they hold the same server.
 
@@ -59,8 +60,8 @@ COPY languages ./languages
 COPY package.json ./
 EXPOSE 3000
 
-# A whole server in one container: Valkey, the API and the compactor, which src/standalone.ts starts and
-# ends together. Its data is all on the one volume (docker run -v evieverse:/app/data ...): the SQLite
+# A whole server in one container: Valkey, the API, the job runner and the compactor, which
+# src/standalone.ts starts and ends together. Its data is all on the one volume (docker run -v evieverse:/app/data ...): the SQLite
 # database, the content's files and Valkey's (/app/data/valkey). DB_DIALECT and DATABASE_URL move the
 # database out of it, CONTENT_SCHEME and CONTENT_OPTIONS the files, and REDIS_URL the feed index.
 FROM runtime AS standalone
@@ -74,6 +75,7 @@ ENTRYPOINT ["tini", "--"]
 CMD ["node", "dist/standalone.js"]
 
 # The last stage, so the one a build with no --target makes: the API alone. The compactor is the same
-# image with the command `compactor`, in a container of its own, and Redis is somewhere else (REDIS_URL).
+# image with the command `compactor`, in a container of its own, the job runner the same image with the
+# command `node dist/jobs.js`, and Redis is somewhere else (REDIS_URL).
 FROM runtime
 CMD ["node", "dist/server.js"]

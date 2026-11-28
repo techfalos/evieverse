@@ -14,7 +14,13 @@ Provide an open source alternative to traditional social media that allows for:
 8. Support for multiple languages (English is default).
 9. Deployment through Docker or IaC (Terraform) for a low-cost or high-scale solution.
 
-Evieverse API is written in Node.js, and the compactor that processes posts and comments is written in Rust. 
+### How Evieverse combats misinformation and hate
+
+The presence of misinformation and hate in social media starts and ends at the top. It is the responsibility of server leadership to ensure that content is factually correct and does not contain hate of any kind. Given that all kinds of people exist in this world and some will ultimately run Evieverses that allow this type of content, it is important that:
+
+A. Users of an Evieverse can easily switch to a new one if one becomes run by bad actors. To this extent, every Evieverse offers an Export endpoint that allows a user to download a package which can be imported into another Evieverse's Import endpoint. Doing so allows a user to migrate their content off that Evieverse completely. This user can also encourage their followers (if appropriate) to follow them on a different instance with a Follow link. 
+
+B. Public Evieverse instances are (or will be) ranked on content cleanliness by a multitude of independent objective third parties, and good faith registries (will) publish this information so that people know how dirty Evieverses are before they join.
 
 ## Resources
 This repository contains Evieverse Server, which is clientless outside of an admin CLI. To use an Evieverse client, go to:

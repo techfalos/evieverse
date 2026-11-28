@@ -35,6 +35,23 @@ export function sqlMigrations(dir = MIGRATIONS_DIR): Record<string, Migration> {
 }
 
 /**
+ * Whether the schema of `db` is up to date: it has had the newest migration this code comes
+ * with. What a process that doesn't migrate goes by before it reads or writes anything (the job
+ * runner, src/jobs.ts), as the compactor does. False too for a database that has had no
+ * migration at all.
+ */
+export async function schemaReady(db: Kysely<any>): Promise<boolean> {
+  const newest = Object.keys(sqlMigrations()).at(-1);
+  if (newest === undefined) return true;
+  try {
+    return (await sql`select name from kysely_migration where name = ${newest}`.execute(db)).rows.length > 0;
+  } catch {
+    // No table of migrations: none was run.
+    return false;
+  }
+}
+
+/**
  * Brings the schema of `db` up to date: runs the migrations it hasn't had yet (see
  * `sqlMigrations`), in the order of their names, and none if it has had them all. Throws if they
  * can't be run, naming the migration that failed if one did.

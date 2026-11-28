@@ -877,6 +877,94 @@ resource "azurerm_container_app_job" "rebuild" {
   depends_on = [terraform_data.migrate, local.ready]
 }
 
+# ---------------------------------------------------------------- scheduled jobs
+
+# The server's scheduled jobs (src/jobs): today the engagement scores and the payouts of a server
+# that offers creator incentives (MONETIZATION_INCENTIVES in `environment`). Where a server is run
+# in containers a job runner stays up beside the compactor. Here a Container Apps job on a
+# schedule is one instead: each time, it runs the jobs that are due and ends (`node dist/jobs.js
+# --once`). What is due, and who is doing it, is in the database, so a run with nothing due ends
+# at once, as does one on a server with no job turned on, and a run that starts while another is
+# still working leaves the other's job alone. The same image and settings as the compactor.
+locals {
+  # No schedule where `jobs_schedule` is empty: the job is then started by hand alone.
+  jobs_scheduled = trimspace(var.jobs_schedule) != ""
+}
+
+resource "azurerm_container_app_job" "jobs" {
+  name                         = "${var.name}-jobs"
+  container_app_environment_id = azurerm_container_app_environment.main.id
+  resource_group_name          = azurerm_resource_group.main.name
+  location                     = azurerm_resource_group.main.location
+  replica_timeout_in_seconds   = 86400
+  # A run that fails is not tried again: the next one on the schedule runs what was due.
+  replica_retry_limit   = 0
+  workload_profile_name = "Consumption"
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.app.id]
+  }
+
+  dynamic "schedule_trigger_config" {
+    for_each = local.jobs_scheduled ? [var.jobs_schedule] : []
+    content {
+      cron_expression          = schedule_trigger_config.value
+      parallelism              = 1
+      replica_completion_count = 1
+    }
+  }
+  dynamic "manual_trigger_config" {
+    for_each = local.jobs_scheduled ? [] : [1]
+    content {
+      parallelism              = 1
+      replica_completion_count = 1
+    }
+  }
+  registry {
+    server               = azurerm_container_registry.main.login_server
+    username             = azurerm_container_registry.main.admin_username
+    password_secret_name = "acr-password"
+  }
+  secret {
+    name  = "acr-password"
+    value = azurerm_container_registry.main.admin_password
+  }
+  dynamic "secret" {
+    for_each = local.secret_names
+    content {
+      name  = lower(replace(secret.value, "_", "-"))
+      value = local.secret_env[secret.value]
+    }
+  }
+
+  template {
+    container {
+      name    = "jobs"
+      image   = local.image
+      command = ["node", "dist/jobs.js", "--once"]
+      cpu     = 0.25
+      memory  = "0.5Gi"
+      dynamic "env" {
+        for_each = local.env
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
+      dynamic "env" {
+        for_each = local.secret_names
+        content {
+          name        = env.value
+          secret_name = lower(replace(env.value, "_", "-"))
+        }
+      }
+    }
+  }
+
+  depends_on = [terraform_data.migrate, local.ready]
+}
+
 # ---------------------------------------------------------------- front door
 
 # One address for all four apps. No health probes: with one origin per group there is nothing to

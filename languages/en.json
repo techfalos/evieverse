@@ -223,6 +223,9 @@
     "notice.tag_moderator_added": "You were made a moderator of #{tag}.",
     "notice.tag_moderator_removed": "You are no longer a moderator of #{tag}.",
     "notice.tag_moderator_lapsed": "You are no longer a moderator of #{tag}: you went too long without moderating it.",
+    "notice.payout_address_changed": "The payout address of your account was set to a new {network} address. This server's creator incentives are paid to it from the next payout on; a payout that was already owed keeps the address it had. If this wasn't you, someone has your API key: replace it (POST /users/{userId}/key), then set your address again.",
+    "notice.payout_address_removed": "The payout address of your account was removed. This server's creator incentives pay nothing to an account without one. If this wasn't you, someone has your API key: replace it (POST /users/{userId}/key), then set your address again.",
+    "notice.payout_sent": "This server's admins sent you {amount} {currency} of its creator incentives, to your {network} address: transaction {txId}.",
 
     "comment.not_found": "comment not found",
     "comment.off": "this post doesn't take comments",
@@ -322,11 +325,21 @@
     "ad.nothing_to_update": "nothing to update: provide text, url, tags, startsAt, endsAt or an image",
     "ad.limit": "the server holds at most {max} ads that haven't ended: delete one, or end one, first",
 
+    "incentives.off": "this server offers no creator incentives",
+    "incentives.address_own_only": "only you and this server's admins can read your payout address, and only you can change it",
+    "incentives.address_invalid": "that is not a {network} address this server can pay to. Send your public receiving address, and never a private key or a seed phrase",
+    "incentives.period_not_found": "payout period not found",
+    "incentives.payout_not_found": "payout not found",
+    "incentives.payout_void": "the payout is void, and can't be paid",
+    "incentives.payout_not_pending": "the payout is {status}: only a pending payout can be voided",
+    "incentives.tx_invalid": "that is not the id of a {network} transaction. Send the id of the transaction that paid the payout, as a block explorer shows it, and never a private key",
+
     "rule.not_found": "rule not found",
     "rule.nothing_to_update": "nothing to update: provide text or position",
     "rule.limit": "the server can have at most {max} rules: remove one first",
     "rule.tag_limit": "a hashtag can have at most {max} rules: remove one first",
     "rule.all_ages": "All Legal Ages Allowed",
+    "rule.privacy_not_shared": "Data stored in this instance will not be copied externally, exported, or sold",
 
     "cli.outdated": "this server works with version {version} (build {build}) of the CLI: update it with `evieverse update`",
     "cli.not_built": "this server wasn't built with its CLI: `npm run build` builds both",

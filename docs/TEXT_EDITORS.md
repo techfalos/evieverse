@@ -1,18 +1,19 @@
 # Text editors
 
-Posts, captions, comments and a profile's bio can be formatted: bold, italic, struck through, code, links, quotes and lists. The format is a small subset of Markdown, and there's no HTML in it: `<b>` is three characters, shown as any others are. Posts, captions and comments can also [mention](#mentions) users, with `@` and a username.
+Posts, captions, comments, messages between users and a profile's bio can be formatted: bold, italic, struck through, code, links, quotes and lists. The format is a small subset of Markdown, and there's no HTML in it: `<b>` is three characters, shown as any others are. Posts, captions, comments and messages can also [mention](#mentions) users, with `@` and a username.
 
 This document is for whoever builds the box a user writes in, or the screen a text is shown on. It says where the format is used, what it is, and how to write and show it. How the server itself uses it is in [APP.md](APP.md#text-formatting).
 
 ## Where it's used
 
-Four texts are formatted. The first three are sent in a field named `text`, and a bio in `bio`:
+Five texts are formatted. The first four are sent in a field named `text`, and a bio in `bio`:
 
 | Text | Sent with | Longest |
 | --- | --- | --- |
 | A text post's text | [`POST /store`](API.md#post-store), `type: "text"` | 40,000 characters |
 | An image's, video's or audio's caption | [`POST /store`](API.md#post-store), `type: "image"`, `"video"` or `"audio"` | 40,000 characters |
 | A comment's text | [`POST /content/:contentId/comments`](API.md#post-contentcontentidcomments), and `PATCH` to edit it | 2,000 characters |
+| A message to another user | [`POST /messages`](API.md#post-messages) | 2,000 characters |
 | A [profile](API.md#a-users-profile)'s bio | [`PATCH /users/:userId`](API.md#get-usersuserid-and-patch-usersuserid) | 500 characters |
 
 The server stores each as it was sent and returns it so. There's no flag to set and no second field: the formatting is part of the text, like its punctuation, and its characters count towards the limit. No text is refused for its formatting. Whatever doesn't fit the rules below is the characters it's written with.
@@ -24,11 +25,12 @@ A client reads the formatting wherever one of these texts comes back:
 | `text` | [`GET /content/:contentId`](API.md#get-contentcontentid) | The whole text or caption, as written. A text post's bytes (`contentUrl`) are the same text. |
 | `preview.text` | Feeds, `GET /content/:contentId`, and the response of `POST /store` | The start of the text or caption, itself a formatted text ([API.md](API.md#previews)). |
 | `text` | A [comment](API.md#comments), in every list of them | The comment's text, as written. |
+| `text` | A message in the [inbox](API.md#reading-the-inbox): an item whose `kind` is `message` | The message's text, as written. |
 | `bio` | [`GET /users/:userId`](API.md#get-usersuserid-and-patch-usersuserid) | The bio, as written. `null` for a user who has none. |
 
-Each comes with `mentions` where the text mentions users: the list a client reads the text with, to tell which of its `@` are mentions ([below](#mentions)). A feed record's `mentions` are the ones its `preview.text` names. A bio comes with none: it mentions nobody, and every `@` in it is the character.
+Each comes with `mentions` where the text mentions users: the list a client reads the text with, to tell which of its `@` are mentions ([below](#mentions)). A feed record's `mentions` are the ones its `preview.text` names. A message's come back from `POST /messages` too, for a client that shows what was sent. A bio comes with none: it mentions nobody, and every `@` in it is the character.
 
-Everything else is plain text, shown as written: a link post's URL, a profile's links, hashtags, usernames, direct messages, the instance's rules, ads, and a notice's `text` and `excerpt`. An `excerpt` quotes a post or comment with its formatting already taken out.
+Everything else is plain text, shown as written: a link post's URL, a profile's links, hashtags, usernames, the instance's rules, ads, and a notice's `text` and `excerpt`. An `excerpt` quotes a post or comment with its formatting already taken out. An inbox holds both kinds under the same field: the `text` of an item whose `kind` is `message` is formatted, and the `text` of any other item, which is a notice, is not.
 
 ## The format
 
@@ -71,7 +73,7 @@ Markdown that pairs its marks in the usual way reads the same here. The rest of 
 
 ### Mentions
 
-A text mentions a user with `@` and their username: `Thanks @alice`. The user gets a notice once the text is published, and the mention is shown as a link to their profile ([API.md](API.md#mentions)).
+A text mentions a user with `@` and their username: `Thanks @alice`. The mention is shown as a link to their profile, and a user mentioned in a post or a comment gets a notice once it's published ([API.md](API.md#mentions)). A mention in a message is a link and nothing else: the user it names isn't sent the message, and gets no notice of it.
 
 The text alone doesn't say which of its `@` are mentions. A username can hold any characters, spaces among them, so `@Ann Lee and Bob` could name `Ann`, `Ann Lee` or `Ann Lee and Bob`, and whose a name is can change after the text is written: a username can't be changed, but it's anyone's to register once its user's account is gone. So the server finds whom a text mentions when it's written, and returns them beside it: `mentions`, a list of `{ userId, username }`, each user with the name the text has them by. A client reads the text with that list:
 
@@ -171,10 +173,10 @@ export function show(text, mentions, into) {
 
 - A link's `url` is always `http` or `https`: the parser makes a link.
 - A mention's link is the client's to build, from its `userId`: to its own screen for a profile, which reads [`GET /users/:userId`](API.md#get-usersuserid-and-patch-usersuserid).
-- Pass the `mentions` that came with the text you show: a post's with its `text`, a feed record's with its `preview.text`, a comment's with its `text`. Without them no `@` is a mention, which is how a bio is shown: `show(bio, [], into)`.
+- Pass the `mentions` that came with the text you show: a post's with its `text`, a feed record's with its `preview.text`, a comment's with its `text`, a message's with its `text`. Without them no `@` is a mention, which is how a bio is shown: `show(bio, [], into)`.
 - A client in another language writes its own parser to the rules above.
 - For a text without its formatting join the `text` of the blocks' `text` and `code` nodes, with `@` and the `username` for a mention.
 
 ## What moderation reads
 
-Blocked words and [trust plugins](TRUST_PLUGINS.md) read a text as its readers do: without the characters that format it, and with each link's address after its label. `sp**am**` is the word "spam", and a link is read for where it leads as well as for what it says. A post, a comment or a bio that's refused gets `422`, as [API.md](API.md#moderation) describes, however it was formatted.
+Blocked words and [trust plugins](TRUST_PLUGINS.md) read a text as its readers do: without the characters that format it, and with each link's address after its label. `sp**am**` is the word "spam", and a link is read for where it leads as well as for what it says. A post, a comment or a bio that's refused gets `422`, as [API.md](API.md#moderation) describes, however it was formatted. A message is read by neither: the server checks no message for blocked words, and passes none to a plugin.

@@ -109,6 +109,13 @@ export function testHotStore() {
 }
 
 export const TABLES = [
+  'incentive_payouts',
+  'engagement_scores',
+  'engagement_likers',
+  'engagement_influence',
+  'incentive_periods',
+  'payout_addresses',
+  'scheduled_jobs',
   'pinned_posts',
   'search_terms',
   'monetization',
@@ -141,6 +148,7 @@ export const TABLES = [
   'feed_queue',
   'compactor_lease',
   'server_counts',
+  'server_privacy',
   'tag_pairs',
   'tags',
   'content',
@@ -235,8 +243,8 @@ export async function createTestContext(
     export?: Partial<Config['export']>;
     /** The limit on comments a minute, which tests have none of unless they say, and how long Redis keeps comments. */
     comments?: Partial<Config['comments']>;
-    /** Where the server shows its ads: in hashtag feeds, at the end of posts. Nowhere unless given. */
-    monetization?: Partial<Config['monetization']>;
+    /** Where the server shows its ads: in hashtag feeds, at the end of posts. Nowhere unless given. And what it offers its creators (`incentives`): nothing unless given. */
+    monetization?: Partial<Omit<Config['monetization'], 'incentives'>> & { incentives?: Partial<Config['monetization']['incentives']> };
     /** The modification disclosure GET /rules gives: that the server runs a modified version, which needs `sourceUrl`. A release, unless given. */
     modified?: boolean;
     /** Where the server says its source code can be obtained. Nowhere, unless given. */
@@ -599,7 +607,7 @@ export type Feed = {
 export const listedUnder = (f: Feed, tag: string) => f.records.filter((r) => r.listedUnder === tag);
 
 /** An ad of a feed's page, as far as tests read it. */
-export type FeedAdItem = { adId: string; label: string; kind: 'text' | 'image'; imageUrl?: string; text?: string; url?: string; position: number };
+export type FeedAdItem = { adId: string; label?: string; kind: 'text' | 'image'; imageUrl?: string; text?: string; url?: string; position: number };
 
 type App = Pick<TestContext, 'app'>;
 

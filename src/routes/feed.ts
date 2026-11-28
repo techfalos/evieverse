@@ -143,6 +143,7 @@ export function feedRoutes(app: FastifyInstance, { config, feedReader, authorRea
    * them (see AD_POSITIONS). They are chosen from the ads the compactor published to Redis
    * (AdStore) that are being shown now and that appear all the time or are targeted at one of the
    * hashtags the feed reads, the related ones among them. The records are the same with or without.
+   * Each ad has a `label`, "Sponsored", only where the server marks its ads (MONETIZATION_SPONSORED_LABEL).
    *
    * With `algorithm=engaged`, the hashtags take turns, each giving its most liked posts, with
    * fresh slots, which no other algorithm has (FEED_FRESH_EVERY), and with the posts that match
@@ -239,7 +240,8 @@ export function feedRoutes(app: FastifyInstance, { config, feedReader, authorRea
     // The ads this page chooses from, in the page's own order of them (see orderAds): the session's
     // seed and the cursor the page was asked with tell it from every other page.
     const pageAds = config.monetization.feedAds ? orderAds(eligibleAds(await ads.get(), feedTags, now()), `${seed} ${q.cursor ?? ''}`) : undefined;
-    const label = say(req, msg('ad.sponsored'));
+    // What marks them as ads, on a server that marks them (MONETIZATION_SPONSORED_LABEL): none otherwise.
+    const label = config.monetization.sponsoredLabel ? say(req, msg('ad.sponsored')) : undefined;
     const adsFor = pageAds && ((count: number): FeedAd[] => placeAds(pageAds, count).map(({ ad, position }) => ({ ...adRecord(ad, label, config.publicBaseUrl), position })));
     const nextCursor = plan.truncated
       ? encodeCursor({

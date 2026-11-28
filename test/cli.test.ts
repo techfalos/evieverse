@@ -538,8 +538,11 @@ describe('the CLI', () => {
     await profile('alice', alice);
     const by = (name: string, ...args: string[]) => ran(...args, '--profile', name);
     const refused = (name: string, ...args: string[]) => cli([...args, '--profile', name]);
-    // What follows the rules: the minimum age, what the server says of generative AI, what it does with post titles, the types of post it takes, how many posts it has, where to write for support, and the modification disclosure.
-    const MODIFIED = `Minimum age: 13\n\nGenerative AI: allowed, as long as content made with it says so\n\nPost titles: required: every post has one\n\nPost types: image, video, audio, text, link\n\nPosts: 0\n\nSupport: ${SUPPORT}\n\nModification disclosure: this server runs a modified version of Evieverse, based on release ${RELEASE}.\nIts source code: ${SOURCE}`;
+    // What follows the rules: the minimum age, what the server says of generative AI, what it does with post titles, the types of post it takes, how many posts it has, what it says of privacy, where to write for support, and the modification disclosure.
+    const following = (privacy: string) =>
+      `Minimum age: 13\n\nGenerative AI: allowed, as long as content made with it says so\n\nPost titles: required: every post has one\n\nPost types: image, video, audio, text, link\n\nPosts: 0\n\n${privacy}\n\nSupport: ${SUPPORT}\n\nModification disclosure: this server runs a modified version of Evieverse, based on release ${RELEASE}.\nIts source code: ${SOURCE}`;
+    // Of privacy, nothing, until an admin chooses what the server says.
+    const MODIFIED = following('Privacy: not stated');
     const ruleId = (out: string) => out.split(': ')[1]!;
 
     expect(await by('alice', 'rules', 'list')).toBe(`The server has no rules.\n\n${MODIFIED}`);
@@ -573,17 +576,36 @@ describe('the CLI', () => {
     expect(await refused('root', 'rules', 'add', 'Another.', '--position', '0')).toMatchObject({ code: 2, err: 'evieverse: --position is a place in the list of rules, counted from 1' });
     expect(await refused('root', 'rules', 'update', kind, '--position', 'first')).toMatchObject({ code: 2 });
     expect(await refused('root', 'rules', 'add')).toMatchObject({ code: 2, err: 'evieverse: usage: evieverse rules add <text> [--position <n>]' });
-    expect(await refused('root', 'rules')).toMatchObject({ code: 2, err: 'evieverse: `rules` is followed by one of: list, add, update, remove' });
+    expect(await refused('root', 'rules')).toMatchObject({ code: 2, err: 'evieverse: `rules` is followed by one of: list, add, update, remove, privacy' });
     expect(await refused('root', 'rules', 'update', NO_USER, '--text', 'Nothing.')).toMatchObject({ code: 1, err: 'evieverse: rule not found' });
-    for (const args of [['rules', 'add', 'Anything goes.'], ['rules', 'update', kind, '--text', 'Anything goes.'], ['rules', 'remove', kind]]) {
+    for (const args of [['rules', 'add', 'Anything goes.'], ['rules', 'update', kind, '--text', 'Anything goes.'], ['rules', 'remove', kind], ['rules', 'privacy', '--not-shared']]) {
       expect(await refused('alice', ...args)).toMatchObject({ code: 1, err: 'evieverse: only an admin can do this' });
     }
+
+    // What the server says of privacy is an admin's to choose: the statement, or the address of a privacy policy, and either takes the other's place.
+    const RULES = `1  ${kind}  Be kind to each other.\n2  ${first}  Read these.`;
+    const NOT_SHARED = 'Data stored in this instance will not be copied externally, exported, or sold';
+    const POLICY = 'https://our-evieverse.example/privacy';
+    expect(await by('root', 'rules', 'privacy', '--not-shared')).toBe(`The server now says of privacy: ${NOT_SHARED}`);
+    expect(await by('alice', 'rules', 'list')).toBe(`${RULES}\n\n${following(`Privacy: ${NOT_SHARED}`)}`);
+    expect(await by('root', 'rules', 'privacy', '--policy', POLICY)).toBe(`The server's privacy policy is now ${POLICY}`);
+    expect(await by('alice', 'rules', 'list')).toBe(`${RULES}\n\n${following(`Privacy policy: ${POLICY}`)}`);
+    expect(await json('rules', 'list', '--profile', 'alice')).toMatchObject({ privacy: { kind: 'policy', url: POLICY } });
+    expect(await json('rules', 'privacy', '--not-shared', '--profile', 'root')).toMatchObject({ kind: 'not_shared', text: NOT_SHARED });
+    // One of the two, which the command says before the server is asked; an address that is no http or https URL is the server's to refuse.
+    const ONE_OF = 'evieverse: say one of the two: --not-shared for the statement that data stored in this instance will not be copied externally, exported, or sold, or --policy <url> for the address of a privacy policy';
+    expect(await refused('root', 'rules', 'privacy')).toMatchObject({ code: 2, err: ONE_OF });
+    expect(await refused('root', 'rules', 'privacy', '--not-shared', '--policy', POLICY)).toMatchObject({ code: 2, err: ONE_OF });
+    expect(await refused('root', 'rules', 'privacy', '--policy')).toMatchObject({ code: 2, err: 'evieverse: usage: evieverse rules privacy (--not-shared | --policy <url>)' });
+    expect(await refused('root', 'rules', 'privacy', '--policy', 'our-evieverse.example/privacy')).toMatchObject({ code: 1 });
+    expect(await by('alice', 'rules', 'list')).toBe(`${RULES}\n\n${following(`Privacy: ${NOT_SHARED}`)}`);
 
     const help = (await refused('alice', 'help')).out;
     expect(help).toMatch(/^  \+ rules list /m);
     expect(help).toMatch(/^  - rules add <text> \[--position <n>\] /m);
     expect(help).toMatch(/^  - rules update <ruleId> \[--text <text>\] \[--position <n>\] /m);
     expect(help).toMatch(/^  - rules remove <ruleId> /m);
+    expect(help).toMatch(/^  - rules privacy \(--not-shared \| --policy <url>\) /m);
 
     // A server whose operator says nothing of the kind runs a release, names no source, has no minimum age, allows generative AI with no word needed of it, takes every type of post, and gives the placeholder for a support address.
     // Its titles are optional, which is the tests' server's setting and not a server's default (see createTestContext).
@@ -591,7 +613,7 @@ describe('the CLI', () => {
     ctx = await createTestContext(TARGETS[0]!);
     await profile('alice', await ctx.register('alice'));
     expect(await by('alice', 'rules', 'list')).toBe(
-      `The server has no rules.\n\nMinimum age: All Legal Ages Allowed\n\nGenerative AI: allowed, and saying that content was made with it is optional\n\nPost titles: optional: a post has one or not\n\nPost types: image, video, audio, text, link\n\nPosts: 0\n\nSupport: noreply@yoururl.com\n\nModification disclosure: this server runs Evieverse ${RELEASE}, unmodified.`,
+      `The server has no rules.\n\nMinimum age: All Legal Ages Allowed\n\nGenerative AI: allowed, and saying that content was made with it is optional\n\nPost titles: optional: a post has one or not\n\nPost types: image, video, audio, text, link\n\nPosts: 0\n\nPrivacy: not stated\n\nSupport: noreply@yoururl.com\n\nModification disclosure: this server runs Evieverse ${RELEASE}, unmodified.`,
     );
     // And one that doesn't allow it says that.
     await ctx.close();

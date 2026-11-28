@@ -9,6 +9,7 @@ import { exportRoutes } from '../routes/export.js';
 import { feedRoutes, followingFeedRoutes } from '../routes/feed.js';
 import { followRoutes } from '../routes/follow.js';
 import { inboxRoutes } from '../routes/inbox.js';
+import { incentivesRoutes } from '../routes/incentives.js';
 import { languageRoutes } from '../routes/languages.js';
 import { likeRoutes } from '../routes/like.js';
 import { moderationRoutes } from '../routes/moderation.js';
@@ -66,7 +67,9 @@ interface WithoutDatabase {
  *            (/moderation/quarantine, which only admins read), reports, the
  *            server's rules and its modification disclosure (/rules),
  *            DELETE /content/:id, writing, editing and deleting comments, the server's ads,
- *            their images and the links they are followed by (/monetization/ads), and the CLI's
+ *            their images and the links they are followed by (/monetization/ads), its creator
+ *            incentives (a creator's payout address, /users/:id/payout-address; the scores and
+ *            the payouts, which only admins read, /monetization/incentives), and the CLI's
  *            download (/cli)
  */
 export const GROUPS = {
@@ -109,6 +112,7 @@ export const GROUPS = {
       moderationRoutes(app, deps);
       quarantineRoutes(app, deps);
       monetizationRoutes(app, deps);
+      incentivesRoutes(app, deps);
       reportRoutes(app, deps);
       rulesRoutes(app, deps);
       tagRoutes(app, deps);

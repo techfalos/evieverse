@@ -65,11 +65,14 @@ function html(text: string, mentions: readonly Mention[] = []): string {
     .join('');
 }
 
-/** How a post's text starts, on one line, as a reader reads it: what its item is titled. Cut to TITLE_CHARS, and then it ends in "…". */
-function titleOf(text: string): string {
-  const chars = [...plainText(text).replace(/\s+/g, ' ').trim()];
+/** How a plain text starts, on one line. Cut to TITLE_CHARS, and then it ends in "…". */
+function startOf(plain: string): string {
+  const chars = [...plain.replace(/\s+/g, ' ').trim()];
   return chars.length > TITLE_CHARS ? `${chars.slice(0, TITLE_CHARS).join('').trimEnd()}…` : chars.join('');
 }
+
+/** How a post's text starts, on one line, as a reader reads it: what its item is titled. Cut as startOf cuts. */
+const titleOf = (text: string) => startOf(plainText(text));
 
 /** A link to `url`, shown as `shown` (HTML), or as the address itself. */
 const anchor = (url: string, shown = esc(url)) => `<p><a href="${esc(url)}">${shown}</a></p>`;
@@ -118,12 +121,17 @@ function recordItem(record: FeedRecord, base: string): string {
  * An ad as an item, titled with its label ("Sponsored"): its image and its text, and the link
  * that counts the click, where it leads anywhere. An ad is one item to a feed reader however
  * many of a page's places it takes, and whichever pages it is on: its id tells it from the others.
+ *
+ * An ad with no label, which is every ad of a server that doesn't mark its ads
+ * (MONETIZATION_SPONSORED_LABEL), is titled as a post with no title is: with how its text starts
+ * (an ad's text is plain, so as it is written), and with nothing where it has no text. Its
+ * description is never empty: a text ad has its text, and an image ad its image.
  */
 function adItem(ad: FeedAd): string {
   const image = ad.imageUrl ? `<p><img src="${esc(ad.imageUrl)}" alt="${esc(ad.imageAlt ?? '')}"></p>` : '';
   return [
     '<item>',
-    element('title', ad.label),
+    element('title', ad.label ?? (ad.text && startOf(ad.text))),
     element('link', ad.url),
     element('guid', `ad:${ad.adId}`, ' isPermaLink="false"'),
     element('description', image + (ad.text ? `<p>${esc(ad.text)}</p>` : '')),

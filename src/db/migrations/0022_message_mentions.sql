@@ -1,0 +1,18 @@
+-- 0022_message_mentions
+--
+-- A message one user sends another is a formatted text, as a post's text and a comment's are
+-- (src/format.ts): bold, italic, code, links, quotes and lists, and `@` and a user's name, which
+-- is shown as a link to that user's profile. Which of a text's `@` name a user is found once,
+-- when the text is written, and kept beside it (src/mentions.ts): a post keeps the answer in its
+-- meta file and a comment in its object, which are in the content store, and a message keeps it
+-- here, in its row.
+--
+-- mentions: the users a message's text mentions, in the order it first names them: a JSON array
+--   of { userId, username }, each user by the name the text has them by and the id of who had it
+--   when the message was sent. NULL on a message that mentions nobody, and on every notice. NULL
+--   too on the messages sent before this migration, which named nobody when they were written:
+--   every `@` of theirs is the character, as it was.
+--
+-- The ids are no foreign keys, as a comment's aren't: a mention leads to a profile, which is
+-- not found once its user's account is gone. Nothing is looked up by this column.
+ALTER TABLE inbox ADD COLUMN mentions text;

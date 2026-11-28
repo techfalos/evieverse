@@ -7,7 +7,7 @@ import { resetDatabase, TARGETS } from './helpers.js';
 
 describe('SQL migrations', () => {
   it('has the portable schema migrations, in order', () => {
-    expect(Object.keys(sqlMigrations())).toEqual(['0001_initial', '0002_pending_writes', '0003_staged_removals', '0004_unnumbered_writes', '0005_origin_gone', '0006_export_indexes', '0007_media', '0008_mention_notices', '0009_search', '0010_unlikes', '0011_tag_moderation', '0012_profiles', '0013_repost_removals', '0014_tag_log', '0015_moderator_activity', '0016_quarantine', '0017_claims_at_once', '0018_views_dislikes', '0019_splash', '0020_post_counts']);
+    expect(Object.keys(sqlMigrations())).toEqual(['0001_initial', '0002_pending_writes', '0003_staged_removals', '0004_unnumbered_writes', '0005_origin_gone', '0006_export_indexes', '0007_media', '0008_mention_notices', '0009_search', '0010_unlikes', '0011_tag_moderation', '0012_profiles', '0013_repost_removals', '0014_tag_log', '0015_moderator_activity', '0016_quarantine', '0017_claims_at_once', '0018_views_dislikes', '0019_splash', '0020_post_counts', '0021_privacy', '0022_message_mentions', '0023_incentives']);
   });
 
   it('splits scripts into statements, ignoring comment lines', () => {
@@ -28,13 +28,19 @@ describe('SQL migrations', () => {
         'compactor_lease',
         'content',
         'dislikes',
+        'engagement_influence',
+        'engagement_likers',
+        'engagement_scores',
         'feed_queue',
         'follows',
         'inbox',
+        'incentive_payouts',
+        'incentive_periods',
         'likes',
         'media_jobs',
         'moderation_queue',
         'monetization',
+        'payout_addresses',
         'pending_writes',
         'pinned_posts',
         'quarantine',
@@ -42,8 +48,10 @@ describe('SQL migrations', () => {
         'reports',
         'repost_removals',
         'reposts',
+        'scheduled_jobs',
         'search_terms',
         'server_counts',
+        'server_privacy',
         'server_rules',
         'staged_removals',
         'tag_moderation',
@@ -85,7 +93,7 @@ describe('SQL migrations', () => {
         'username_folded',
       ]);
       expect(await columns('search_terms')).toEqual(['content_id', 'created_at', 'term']);
-      expect(await columns('inbox')).toEqual(['body', 'comment_id', 'content_id', 'created_at', 'id', 'kind', 'read_at', 'sender_id', 'tag', 'user_id']);
+      expect(await columns('inbox')).toEqual(['body', 'comment_id', 'content_id', 'created_at', 'id', 'kind', 'mentions', 'read_at', 'sender_id', 'tag', 'user_id']);
       expect(await columns('user_blocks')).toEqual(['blocked_id', 'created_at', 'user_id']);
       expect(await columns('pinned_posts')).toEqual(['content_id', 'created_at', 'user_id']);
       expect(await columns('server_rules')).toEqual(['body', 'created_at', 'id', 'sort_order', 'updated_at']);
@@ -99,6 +107,7 @@ describe('SQL migrations', () => {
       expect(await columns('feed_queue')).toEqual(['content_id', 'created_at', 'tag', 'token']);
       expect(await columns('tags')).toEqual(['created_at', 'last_appended_at', 'name', 'post_count']);
       expect(await columns('server_counts')).toEqual(['id', 'post_count']);
+      expect(await columns('server_privacy')).toEqual(['id', 'kind', 'policy_url', 'updated_at']);
       expect(await columns('tag_pairs')).toEqual(['posts', 'tag_a', 'tag_b', 'updated_at']);
       expect(await columns('moderation_queue')).toEqual(['content_id', 'created_at', 'trust_score']);
       expect(await columns('tag_moderation')).toEqual(['applied_at', 'content_id', 'decided_at', 'decision', 'moderator_id', 'tag']);
@@ -126,6 +135,13 @@ describe('SQL migrations', () => {
       expect(await columns('media_jobs')).toEqual(['attempts', 'claimed_until', 'client_ip', 'client_user_agent', 'comment_id', 'content_id', 'created_at', 'id', 'seq', 'write_key']);
       expect(await columns('quarantine')).toEqual(['created_at', 'facts', 'id', 'last_matched_at', 'matches', 'mime_type', 'report_id', 'reported_at', 'reported_by', 'sha256', 'size', 'user_id']);
       expect(await columns('quarantine_access')).toEqual(['action', 'created_at', 'id', 'ip', 'quarantine_id', 'user_agent', 'user_id']);
+      expect(await columns('scheduled_jobs')).toEqual(['claimed_by', 'claimed_until', 'last_error', 'last_finished_at', 'last_started_at', 'name', 'next_run_at']);
+      expect(await columns('payout_addresses')).toEqual(['address', 'created_at', 'network', 'updated_at', 'user_id']);
+      expect(await columns('incentive_periods')).toEqual(['closed_at', 'currency', 'ends_at', 'id', 'network', 'payout', 'places', 'pool', 'scored_at', 'starts_at']);
+      expect(await columns('engagement_influence')).toEqual(['account_created_at', 'likes', 'user_id']);
+      expect(await columns('engagement_likers')).toEqual(['creator_id', 'liker_id']);
+      expect(await columns('engagement_scores')).toEqual(['computed_at', 'likers', 'period_id', 'score', 'user_id']);
+      expect(await columns('incentive_payouts')).toEqual(['address', 'amount', 'created_at', 'currency', 'id', 'network', 'note', 'period_id', 'place', 'score', 'settled_at', 'settled_by', 'status', 'tx_id', 'user_id']);
 
       await sql`INSERT INTO users (id, username, created_at, updated_at) VALUES ('u1', 'alice', 0, 0)`.execute(db);
       await expect(sql`INSERT INTO users (id, username, created_at, updated_at) VALUES ('u2', 'alice', 0, 0)`.execute(db)).rejects.toThrow(/UNIQUE/);
@@ -156,6 +172,8 @@ describe('SQL migrations', () => {
       await sql`INSERT INTO tags (name, created_at, last_appended_at) VALUES ('news', 1, 1)`.execute(db);
       expect(await db.selectFrom('tags').select(['name', 'post_count']).execute()).toEqual([{ name: 'news', post_count: 0 }]);
       expect(await db.selectFrom('server_counts').selectAll().execute()).toEqual([{ id: 'server', post_count: 0 }]);
+      // The server says nothing of privacy until an admin chooses what it says: no migration makes the statement for them.
+      expect(await db.selectFrom('server_privacy').selectAll().execute()).toEqual([]);
       // A user dislikes a post once, and may like it too. A dislike goes with its post, and with its user.
       await sql`INSERT INTO dislikes (user_id, content_id, created_at) VALUES ('u1', 'c1', 5), ('u3', 'c1', 5), ('u3', 'c2', 5)`.execute(db);
       await sql`INSERT INTO likes (user_id, content_id, created_at) VALUES ('u1', 'c1', 5)`.execute(db);
@@ -175,7 +193,25 @@ describe('SQL migrations', () => {
       expect(await db.selectFrom('staged_removals').selectAll().execute()).toEqual([{ staged_key: 'staged/w1', content_id: 'c2', remove_at: 9 }]);
       expect(await db.selectFrom('repost_removals').select('id').execute()).toEqual([]);
       expect(await db.selectFrom('dislikes').select(['user_id', 'content_id']).orderBy('user_id').execute()).toEqual([{ user_id: 'u1', content_id: 'c1' }, { user_id: 'u3', content_id: 'c1' }]);
+      // A user has one payout address, which goes with them, and so do their scores. A period starts once, a place of it is owed once, and what is owed outlasts the account it was owed to.
+      await sql`INSERT INTO payout_addresses (user_id, network, address, created_at, updated_at) VALUES ('u1', 'evm', '0x1', 5, 5), ('u3', 'evm', '0x3', 5, 5)`.execute(db);
+      await expect(sql`INSERT INTO payout_addresses (user_id, network, address, created_at, updated_at) VALUES ('u1', 'evm', '0x2', 6, 6)`.execute(db)).rejects.toThrow(/UNIQUE/);
+      await expect(sql`INSERT INTO payout_addresses (user_id, network, address, created_at, updated_at) VALUES ('missing', 'evm', '0x2', 6, 6)`.execute(db)).rejects.toThrow(/FOREIGN KEY/);
+      await sql`INSERT INTO incentive_periods (id, starts_at, ends_at) VALUES ('p1', 0, 10)`.execute(db);
+      await expect(sql`INSERT INTO incentive_periods (id, starts_at, ends_at) VALUES ('p2', 0, 20)`.execute(db)).rejects.toThrow(/UNIQUE/);
+      expect(await db.selectFrom('incentive_periods').selectAll().execute()).toEqual([{ id: 'p1', starts_at: 0, ends_at: 10, scored_at: null, closed_at: null, places: null, payout: null, pool: null, currency: null, network: null }]);
+      await sql`INSERT INTO engagement_scores (period_id, user_id, score, likers, computed_at) VALUES ('p1', 'u1', 7, 2, 5), ('p1', 'u3', 9, 1, 5)`.execute(db);
+      await expect(sql`INSERT INTO engagement_scores (period_id, user_id, score, likers, computed_at) VALUES ('p1', 'u1', 8, 2, 6)`.execute(db)).rejects.toThrow(/UNIQUE/);
+      await sql`INSERT INTO incentive_payouts (id, period_id, place, user_id, score, amount, currency, network, address, created_at) VALUES ('o1', 'p1', 1, 'u3', 9, '0.5', 'ETH', 'evm', '0x3', 10)`.execute(db);
+      await expect(sql`INSERT INTO incentive_payouts (id, period_id, place, user_id, score, amount, currency, network, address, created_at) VALUES ('o2', 'p1', 1, 'u1', 7, '0.5', 'ETH', 'evm', '0x1', 10)`.execute(db)).rejects.toThrow(/UNIQUE/);
+      expect(await db.selectFrom('incentive_payouts').select(['status', 'tx_id', 'settled_at']).execute()).toEqual([{ status: 'pending', tx_id: null, settled_at: null }]);
+      // A scheduled job is due at once, and nobody's, until a runner says otherwise.
+      await sql`INSERT INTO scheduled_jobs (name) VALUES ('engagement')`.execute(db);
+      expect(await db.selectFrom('scheduled_jobs').selectAll().execute()).toEqual([{ name: 'engagement', next_run_at: 0, claimed_by: null, claimed_until: 0, last_started_at: null, last_finished_at: null, last_error: null }]);
       await sql`DELETE FROM users WHERE id = 'u3'`.execute(db);
+      expect(await db.selectFrom('payout_addresses').select('user_id').execute()).toEqual([{ user_id: 'u1' }]);
+      expect(await db.selectFrom('engagement_scores').select('user_id').execute()).toEqual([{ user_id: 'u1' }]);
+      expect(await db.selectFrom('incentive_payouts').select(['id', 'user_id']).execute()).toEqual([{ id: 'o1', user_id: 'u3' }]);
       expect(await db.selectFrom('dislikes').select(['user_id', 'content_id']).execute()).toEqual([{ user_id: 'u1', content_id: 'c1' }]);
       expect(await db.selectFrom('reposts').selectAll().execute()).toEqual([{ content_id: 'c1', tag: 'news', user_id: null, likes_before: 2, created_at: 5 }]);
       expect(await db.selectFrom('pending_writes').select(['content_id', 'seq', 'kind', 'comment_id']).orderBy('seq').execute()).toEqual([
@@ -189,6 +225,8 @@ describe('SQL migrations', () => {
       expect((await db.selectFrom('pending_writes').select('seq').execute()).length).toBe(0);
       expect((await db.selectFrom('pinned_posts').select('content_id').execute()).length).toBe(0);
       expect((await db.selectFrom('dislikes').select('content_id').execute()).length).toBe(0);
+      expect((await db.selectFrom('payout_addresses').select('user_id').execute()).length).toBe(0);
+      expect((await db.selectFrom('engagement_scores').select('user_id').execute()).length).toBe(0);
     } finally {
       await db.destroy();
     }

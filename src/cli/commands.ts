@@ -227,6 +227,17 @@ interface ModificationDisclosure {
   sourceUrl: string | null;
 }
 
+/**
+ * What a server says of the privacy of the data stored in it, beside its rules: the statement that
+ * it will not be copied externally, exported, or sold, in the server's words (`text`), or the
+ * address of the server's privacy policy (`url`). Null on a server whose admins have chosen neither.
+ */
+type Privacy = { kind: string; text?: string; url?: string } | null;
+
+/** What a server says of privacy, on the line `rules list` shows: the address of its policy, its statement, or that it says nothing. */
+const privacyLine = (privacy: Privacy): string =>
+  privacy === null ? 'Privacy: not stated' : privacy.kind === 'policy' ? `Privacy policy: ${privacy.url}` : `Privacy: ${privacy.text ?? privacy.kind}`;
+
 /** The body of a request that adds or changes a rule: the text it was given, and the place, each only if named. */
 function ruleBody({ values }: Args, text?: string): { text?: string; position?: number } {
   const { position } = values;
@@ -704,11 +715,11 @@ export const COMMANDS: Command[] = [
     request: ({ positionals: [tag] }) => ({ method: 'GET', path: path`/tags/${tag!}/rules` }),
     text: (d) => (d.rules.length ? table(d.rules.map((r) => [String(r.position), r.ruleId, r.text.replace(/\s+/g, ' ').trim()])) : `#${d.tag} has no rules.`),
   }),
-  endpoint<{ modificationDisclosure: ModificationDisclosure; supportEmail: string; minimumAge: number | string; genAi: string; postTitles?: string; postTypes?: string[]; postCount?: number; rules: RuleRecord[] }>({
+  endpoint<{ modificationDisclosure: ModificationDisclosure; supportEmail: string; minimumAge: number | string; genAi: string; postTitles?: string; postTypes?: string[]; postCount?: number; privacy?: Privacy; rules: RuleRecord[] }>({
     name: 'rules list',
     role: 'anyone',
     summary:
-      "Lists the server's rules, in their order, its minimum age, whether it allows content made with generative AI, whether its posts have titles, the types of post it takes, how many posts it has, the email address to write to for support, and its modification disclosure: whether it runs a release of Evieverse or a modified version, which release, and where its source code is.",
+      "Lists the server's rules, in their order, its minimum age, whether it allows content made with generative AI, whether its posts have titles, the types of post it takes, how many posts it has, what it says of privacy, the email address to write to for support, and its modification disclosure: whether it runs a release of Evieverse or a modified version, which release, and where its source code is.",
     request: () => ({ method: 'GET', path: '/rules' }),
     text: (d) =>
       [
@@ -726,6 +737,8 @@ export const COMMANDS: Command[] = [
         ...(d.postTypes === undefined ? [] : [`Post types: ${d.postTypes.join(', ')}`, '']),
         // How many posts the server has, as its compactor last counted them. A server from before it counted them leaves the line out as well.
         ...(d.postCount === undefined ? [] : [`Posts: ${d.postCount}`, '']),
+        // The statement in the server's words, the address of its privacy policy, or that its admins have chosen neither. A server from before it said anything of privacy leaves the line out too.
+        ...(d.privacy === undefined ? [] : [privacyLine(d.privacy), '']),
         `Support: ${d.supportEmail}`,
         '',
         [
@@ -1050,6 +1063,22 @@ export const COMMANDS: Command[] = [
     summary: "Removes one of the server's rules.",
     request: ({ positionals: [ruleId] }) => ({ method: 'DELETE', path: path`/rules/${ruleId!}` }),
     text: (d) => (d.wasThere ? `Removed rule ${d.ruleId}.` : `${d.ruleId} isn't one of the server's rules.`),
+  }),
+  endpoint<Privacy>({
+    name: 'rules privacy',
+    options: { 'not-shared': { type: 'boolean' }, policy: { type: 'string' } },
+    flags: '(--not-shared | --policy <url>)',
+    role: 'admin',
+    summary:
+      'Sets what the server says of privacy, which rules list shows: with --not-shared, that data stored in this instance will not be copied externally, exported, or sold, and with --policy, the address of its privacy policy. Either takes the place of the other.',
+    request: ({ values }) => {
+      const { policy } = values;
+      if ((typeof policy === 'string') === (values['not-shared'] === true)) {
+        throw new CliError('say one of the two: --not-shared for the statement that data stored in this instance will not be copied externally, exported, or sold, or --policy <url> for the address of a privacy policy', 2);
+      }
+      return { method: 'PUT', path: '/rules/privacy', body: typeof policy === 'string' ? { kind: 'policy', url: policy } : { kind: 'not_shared' } };
+    },
+    text: (d) => (d?.kind === 'policy' ? `The server's privacy policy is now ${d.url}` : `The server now says of privacy: ${d?.text}`),
   }),
   endpoint<{ tag: string; userId: string; wasModerator: boolean }>({
     name: 'moderators remove',

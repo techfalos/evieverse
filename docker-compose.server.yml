@@ -1,5 +1,5 @@
 # A whole server in one container, for building a frontend against or for running one: the API, the
-# compactor and Valkey, built from this repo (the Dockerfile's `standalone` target), with no seed data
+# compactor, the job runner and Valkey, built from this repo (the Dockerfile's `standalone` target), with no seed data
 # and no testbed page. Everything it keeps is on one volume: the database (SQLite), the content and
 # summaries, and Valkey's data. Content is on that volume, so /content/:id/raw streams bytes from the
 # server itself rather than redirecting to an object store.
@@ -82,6 +82,20 @@ services:
       # Ads in hashtag feeds and at the end of posts, which admins keep at /monetization/ads. Off unless set to true.
       MONETIZATION_FEED_ADS: ${MONETIZATION_FEED_ADS:-false}
       MONETIZATION_POST_ADS: ${MONETIZATION_POST_ADS:-false}
+      # Whether each ad comes with the word "Sponsored", for a client to show beside it. Off unless set to true.
+      MONETIZATION_SPONSORED_LABEL: ${MONETIZATION_SPONSORED_LABEL:-false}
+      # Creator incentives: a pool of a cryptocurrency shared among the creators with the highest engagement
+      # scores each payout interval, which the container's job runner works out and admins pay (see .env.example). Off
+      # unless set to true, and then the network (bitcoin, evm or solana), the currency and the pool are needed.
+      MONETIZATION_INCENTIVES: ${MONETIZATION_INCENTIVES:-false}
+      MONETIZATION_INCENTIVES_NETWORK: ${MONETIZATION_INCENTIVES_NETWORK:-}
+      MONETIZATION_INCENTIVES_CURRENCY: ${MONETIZATION_INCENTIVES_CURRENCY:-}
+      MONETIZATION_INCENTIVES_POOL: ${MONETIZATION_INCENTIVES_POOL:-}
+      MONETIZATION_INCENTIVES_TOP: ${MONETIZATION_INCENTIVES_TOP:-10}
+      MONETIZATION_INCENTIVES_PAYOUT: ${MONETIZATION_INCENTIVES_PAYOUT:-even}
+      MONETIZATION_INCENTIVES_INTERVAL_DAYS: ${MONETIZATION_INCENTIVES_INTERVAL_DAYS:-30}
+      MONETIZATION_INCENTIVES_ACCOUNTS_PER_MONTH: ${MONETIZATION_INCENTIVES_ACCOUNTS_PER_MONTH:-10}
+      MONETIZATION_INCENTIVES_FULL_WEIGHT_MONTHS: ${MONETIZATION_INCENTIVES_FULL_WEIGHT_MONTHS:-12}
       # The optional trust plugins the server runs, by name. TRUST_OPTIONAL_PLUGINS=urlhaus refuses posts
       # and comments with a link on URLhaus's list of malware URLs, and then needs the Auth-Key of an
       # abuse.ch account, which is free (https://auth.abuse.ch). Off unless set.

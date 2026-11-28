@@ -47,6 +47,16 @@ output "rebuild_command" {
   value       = "aws ecs run-task --region ${var.region} --cluster ${aws_ecs_cluster.main.name} --task-definition ${aws_ecs_task_definition.rebuild.family} --launch-type FARGATE --network-configuration 'awsvpcConfiguration={subnets=[${join(",", aws_subnet.private[*].id)}],securityGroups=[${aws_security_group.app.id}],assignPublicIp=DISABLED}'"
 }
 
+output "jobs" {
+  description = "The scheduled jobs: the task that runs the ones that are due, the schedule that starts it (null with none), and where it logs."
+  value       = { task_definition = aws_ecs_task_definition.jobs.family, schedule = local.jobs_scheduled ? var.jobs_schedule : null, log_group = aws_cloudwatch_log_group.app.name }
+}
+
+output "jobs_command" {
+  description = "Runs the scheduled jobs that are due now, as a one-off task: what the schedule does."
+  value       = "aws ecs run-task --region ${var.region} --cluster ${aws_ecs_cluster.main.name} --task-definition ${aws_ecs_task_definition.jobs.family} --launch-type FARGATE --network-configuration 'awsvpcConfiguration={subnets=[${join(",", aws_subnet.private[*].id)}],securityGroups=[${aws_security_group.app.id}],assignPublicIp=DISABLED}'"
+}
+
 output "admin_user_id" {
   description = "userId of the admin account."
   value       = local.admin_user_id

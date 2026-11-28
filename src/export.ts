@@ -5,7 +5,7 @@ import type { AppDeps } from './deps.types.js';
 import type { ExportPage, ExportPageQuery, ExportPosition, ExportRead, ExportRecord } from './export.types.js';
 import { busy } from './http/errors.js';
 import { decodeCursorJson, encodeCursorJson, invalidCursor } from './http/listCursor.js';
-import { inboxItem, MESSAGE } from './inbox.js';
+import { inboxItem, mentionsOf, MESSAGE } from './inbox.js';
 import { msg } from './language.js';
 import type { Message } from './language.types.js';
 import { pendingComments, pendingMetas } from './pending.js';
@@ -157,6 +157,8 @@ const commentAfter = (after: ExportPosition | null) => (after ? String(after[0])
  *   commentReports  the comments they reported
  *   inbox           their inbox: the messages they were sent, and the server's notices
  *   sent            the messages they sent, as far as their recipients still have them
+ *   payoutAddress   where they asked to be paid the server's incentives, if they did (src/incentives.ts)
+ *   payouts         what the server owed them of its incentives, and what became of it: never a score
  */
 function sectionsOf({ db, content, comments, config }: ExportDeps): Section[] {
   /**
@@ -473,7 +475,7 @@ function sectionsOf({ db, content, comments, config }: ExportDeps): Section[] {
           db
             .selectFrom('inbox')
             .leftJoin('users', 'users.id', 'inbox.sender_id')
-            .select(['inbox.id', 'inbox.kind', 'inbox.sender_id', 'users.username', 'inbox.content_id', 'inbox.comment_id', 'inbox.tag', 'inbox.body', 'inbox.created_at', 'inbox.read_at'])
+            .select(['inbox.id', 'inbox.kind', 'inbox.sender_id', 'users.username', 'inbox.content_id', 'inbox.comment_id', 'inbox.tag', 'inbox.body', 'inbox.mentions', 'inbox.created_at', 'inbox.read_at'])
             .where('inbox.user_id', '=', userId),
           ['inbox.created_at', 'inbox.id'],
           after,
@@ -492,21 +494,73 @@ function sectionsOf({ db, content, comments, config }: ExportDeps): Section[] {
             .selectFrom('inbox')
             // Not a recipient whose account is closed: they are nobody, to whoever looks them up.
             .leftJoin('users', (join) => join.onRef('users.id', '=', 'inbox.user_id').on('users.deleted_at', 'is', null))
-            .select(['inbox.id', 'users.id as recipient_id', 'users.username', 'inbox.body', 'inbox.created_at'])
+            .select(['inbox.id', 'users.id as recipient_id', 'users.username', 'inbox.body', 'inbox.mentions', 'inbox.created_at'])
             .where('inbox.sender_id', '=', userId)
             .where('inbox.kind', '=', MESSAGE),
           ['inbox.created_at', 'inbox.id'],
           after,
           limit,
         );
+        return rows.map((r) => {
+          // Whom the text mentions, as its recipient's inbox gives them with it.
+          const mentions = mentionsOf(r.mentions);
+          return {
+            at: [r.created_at, r.id],
+            record: {
+              type: 'sentMessage',
+              messageId: r.id,
+              to: r.recipient_id !== null && r.username !== null ? { userId: r.recipient_id, username: r.username } : null,
+              text: r.body ?? '',
+              ...(mentions.length > 0 && { mentions }),
+              sentAt: iso(r.created_at),
+            },
+          };
+        });
+      },
+    },
+    {
+      name: 'payoutAddress',
+      keys: ['string'],
+      // By the primary key: a user has one, or none. Theirs whether the server offers incentives now or not.
+      async read(userId, after, limit) {
+        const rows = await walk(db.selectFrom('payout_addresses').select(['user_id', 'network', 'address', 'created_at', 'updated_at']).where('user_id', '=', userId), ['user_id'], after, limit);
+        return rows.map((r) => ({
+          at: [r.user_id],
+          record: { type: 'payoutAddress', network: r.network, address: r.address, setAt: iso(r.created_at), updatedAt: iso(r.updated_at) },
+        }));
+      },
+    },
+    {
+      name: 'payouts',
+      keys: ['number', 'string'],
+      // By incentive_payouts_user_idx, (user_id, created_at). What they were owed, where it was to be paid, and whether it was: not the score it was owed for, nor their place, which the server shows only its admins.
+      async read(userId, after, limit) {
+        const rows = await walk(
+          db
+            .selectFrom('incentive_payouts')
+            .innerJoin('incentive_periods', 'incentive_periods.id', 'incentive_payouts.period_id')
+            .select(['incentive_payouts.id', 'incentive_payouts.amount', 'incentive_payouts.currency', 'incentive_payouts.network', 'incentive_payouts.address'])
+            .select(['incentive_payouts.status', 'incentive_payouts.tx_id', 'incentive_payouts.settled_at', 'incentive_payouts.created_at', 'incentive_periods.starts_at', 'incentive_periods.ends_at'])
+            .where('incentive_payouts.user_id', '=', userId),
+          ['incentive_payouts.created_at', 'incentive_payouts.id'],
+          after,
+          limit,
+        );
         return rows.map((r) => ({
           at: [r.created_at, r.id],
           record: {
-            type: 'sentMessage',
-            messageId: r.id,
-            to: r.recipient_id !== null && r.username !== null ? { userId: r.recipient_id, username: r.username } : null,
-            text: r.body ?? '',
-            sentAt: iso(r.created_at),
+            type: 'payout',
+            payoutId: r.id,
+            periodStartsAt: iso(r.starts_at),
+            periodEndsAt: iso(r.ends_at),
+            amount: r.amount,
+            currency: r.currency,
+            network: r.network,
+            address: r.address,
+            status: r.status,
+            txId: r.tx_id,
+            settledAt: r.settled_at === null ? null : iso(r.settled_at),
+            createdAt: iso(r.created_at),
           },
         }));
       },

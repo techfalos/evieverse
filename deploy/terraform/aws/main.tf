@@ -1036,6 +1036,120 @@ resource "aws_ecs_task_definition" "rebuild" {
   depends_on = [terraform_data.image, aws_lambda_invocation.migrate]
 }
 
+# ---------------------------------------------------------------- scheduled jobs
+
+# The server's scheduled jobs (src/jobs): today the engagement scores and the payouts of a server
+# that offers creator incentives (MONETIZATION_INCENTIVES in `environment`). Where a server is run
+# in containers a job runner stays up beside the compactor. Here a schedule starts one instead,
+# which runs the jobs that are due and ends (`node dist/jobs.js --once`). What is due, and who is
+# doing it, is in the database, so a run with nothing due ends at once, as does one on a server
+# with no job turned on, and a run that starts while another is still working leaves the other's
+# job alone. The same image and settings as the compactor, and straight to the database like it.
+resource "aws_ecs_task_definition" "jobs" {
+  family                   = "${var.name}-jobs"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = 256
+  memory                   = 512
+  execution_role_arn       = aws_iam_role.execution.arn
+  task_role_arn            = aws_iam_role.task.arn
+  runtime_platform {
+    operating_system_family = "LINUX"
+    cpu_architecture        = "X86_64"
+  }
+  container_definitions = jsonencode([merge(local.compactor_container, {
+    name    = "jobs"
+    command = ["node", "dist/jobs.js", "--once"]
+  })])
+  depends_on = [terraform_data.image, aws_lambda_invocation.migrate]
+}
+
+locals {
+  # No schedule where `jobs_schedule` is empty: the task is still there to be run by hand.
+  jobs_scheduled = trimspace(var.jobs_schedule) != ""
+}
+
+# What EventBridge Scheduler starts the task as: it may run this task, on this cluster, and hand
+# it the two roles a task runs with. Nothing else.
+data "aws_iam_policy_document" "scheduler_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["scheduler.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "scheduler" {
+  count              = local.jobs_scheduled ? 1 : 0
+  name_prefix        = "${var.name}-sched-"
+  assume_role_policy = data.aws_iam_policy_document.scheduler_assume.json
+}
+
+resource "aws_iam_role_policy" "scheduler" {
+  count = local.jobs_scheduled ? 1 : 0
+  role  = aws_iam_role.scheduler[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Action    = ["ecs:RunTask"]
+        Resource  = "${aws_ecs_task_definition.jobs.arn_without_revision}:*"
+        Condition = { ArnEquals = { "ecs:cluster" = aws_ecs_cluster.main.arn } }
+      },
+      {
+        Effect    = "Allow"
+        Action    = ["iam:PassRole"]
+        Resource  = [aws_iam_role.execution.arn, aws_iam_role.task.arn]
+        Condition = { StringEquals = { "iam:PassedToService" = "ecs-tasks.amazonaws.com" } }
+      },
+    ]
+  })
+}
+
+resource "aws_scheduler_schedule" "jobs" {
+  count               = local.jobs_scheduled ? 1 : 0
+  name                = "${var.name}-jobs"
+  description         = "Runs the server's scheduled jobs that are due (node dist/jobs.js --once)."
+  schedule_expression = var.jobs_schedule
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = aws_ecs_cluster.main.arn
+    role_arn = aws_iam_role.scheduler[0].arn
+
+    ecs_parameters {
+      # With its revision, so a new image or a changed secret is what the next run starts with.
+      task_definition_arn = aws_ecs_task_definition.jobs.arn
+      launch_type         = "FARGATE"
+      network_configuration {
+        subnets          = aws_subnet.private[*].id
+        security_groups  = [aws_security_group.app.id]
+        assign_public_ip = false
+      }
+    }
+
+    # A start that fails is not tried again: the next one on the schedule runs what was due.
+    retry_policy {
+      maximum_retry_attempts = 0
+    }
+  }
+
+  depends_on = [
+    aws_iam_role_policy.scheduler,
+    aws_route_table_association.private,
+    aws_secretsmanager_secret_version.app,
+    aws_iam_role_policy_attachment.execution,
+    aws_iam_role_policy.execution_secrets,
+    aws_iam_role_policy.task,
+  ]
+}
+
 # ---------------------------------------------------------------- gateway
 
 resource "aws_apigatewayv2_api" "main" {

@@ -30,6 +30,9 @@ type Ad = {
 
 const published = (adId: string, extra: Partial<PublishedAd> = {}): PublishedAd => ({ adId, kind: 'text', text: adId, tags: null, startsAt: 0, endsAt: null, ...extra });
 
+/** The incentives of a server that offers none: what the settings of its ads come with (test/incentives.test.ts has the rest). */
+const NO_INCENTIVES = { enabled: false, top: 10, payout: 'even', intervalDays: 30, accountsPerMonth: 10, fullWeightMonths: 12 };
+
 describe('ads', () => {
   it('are shown from their start until their end', () => {
     const ad = { startsAt: 100, endsAt: 200 };
@@ -80,9 +83,20 @@ describe('ads', () => {
 
   it('are shown nowhere unless the server turns them on', () => {
     const load = (env: Record<string, string> = {}) => loadConfig({}, { ...BASE_ENV, ...env }).monetization;
-    expect(load()).toEqual({ feedAds: false, postAds: false });
-    expect(load({ MONETIZATION_FEED_ADS: 'true' })).toEqual({ feedAds: true, postAds: false });
-    expect(load({ MONETIZATION_POST_ADS: 'true' })).toEqual({ feedAds: false, postAds: true });
+    expect(load()).toEqual({ feedAds: false, postAds: false, sponsoredLabel: false, incentives: NO_INCENTIVES });
+    expect(load({ MONETIZATION_FEED_ADS: 'true' })).toEqual({ feedAds: true, postAds: false, sponsoredLabel: false, incentives: NO_INCENTIVES });
+    expect(load({ MONETIZATION_POST_ADS: 'true' })).toEqual({ feedAds: false, postAds: true, sponsoredLabel: false, incentives: NO_INCENTIVES });
+  });
+
+  it('are marked "Sponsored" only where the server turns that on', () => {
+    const load = (env: Record<string, string> = {}) => loadConfig({}, { ...BASE_ENV, ...env }).monetization.sponsoredLabel;
+    expect(load()).toBe(false);
+    expect(load({ MONETIZATION_SPONSORED_LABEL: '' })).toBe(false);
+    expect(load({ MONETIZATION_SPONSORED_LABEL: 'false' })).toBe(false);
+    expect(load({ MONETIZATION_SPONSORED_LABEL: 'true' })).toBe(true);
+    // Showing ads doesn't mark them, and marking them doesn't show any.
+    expect(loadConfig({}, { ...BASE_ENV, MONETIZATION_FEED_ADS: 'true', MONETIZATION_POST_ADS: 'true' }).monetization.sponsoredLabel).toBe(false);
+    expect(loadConfig({}, { ...BASE_ENV, MONETIZATION_SPONSORED_LABEL: '1' }).monetization).toEqual({ feedAds: false, postAds: false, sponsoredLabel: true, incentives: NO_INCENTIVES });
   });
 });
 
@@ -358,7 +372,8 @@ for (const target of TARGETS) {
       const page = await feed('tags=news&limit=20');
       expect(page.count).toBe(20);
       // Its link is the server's, which counts the click, not the one its admin gave it.
-      const shown: FeedAdItem = { adId: ad.adId, label: 'Sponsored', kind: 'text', text: 'Fresh coffee', url: clickUrl(ad.adId), position: 3 };
+      // And it has no label: the server marks its ads only where it is set to (MONETIZATION_SPONSORED_LABEL).
+      const shown: FeedAdItem = { adId: ad.adId, kind: 'text', text: 'Fresh coffee', url: clickUrl(ad.adId), position: 3 };
       // One ad for three places: it takes each of them.
       expect(page.ads).toEqual([shown, { ...shown, position: 10 }, { ...shown, position: 17 }]);
       // The records are the ones the feed has without ads.
@@ -389,7 +404,7 @@ for (const target of TARGETS) {
       expect(guids.flatMap((guid, i) => (guid === `ad:${ad.adId}` ? [i] : []))).toEqual([2, 10]);
       expect(guids.filter((guid) => !guid.startsWith('ad:'))).toEqual(first.records.map((r) => r.contentId));
       expect(rss.body).toContain(
-        `<item><title>Sponsored</title><link>${clickUrl(ad.adId)}</link><guid isPermaLink="false">ad:${ad.adId}</guid><description>&lt;p&gt;Fresh coffee&lt;/p&gt;</description></item>`,
+        `<item><title>Fresh coffee</title><link>${clickUrl(ad.adId)}</link><guid isPermaLink="false">ad:${ad.adId}</guid><description>&lt;p&gt;Fresh coffee&lt;/p&gt;</description></item>`,
       );
 
       // The following feed has none.
@@ -517,14 +532,14 @@ for (const target of TARGETS) {
       await ctx.compact();
       const shown = await content(cats);
       // The ad is the last thing of the post, and has no position: it goes at the end.
-      expect(shown.ad).toEqual({ adId: ad.adId, label: 'Sponsored', kind: 'image', imageUrl: `/monetization/ads/${ad.adId}/image`, text: 'Cat food', url: clickUrl(ad.adId) });
+      expect(shown.ad).toEqual({ adId: ad.adId, kind: 'image', imageUrl: `/monetization/ads/${ad.adId}/image`, text: 'Cat food', url: clickUrl(ad.adId) });
       expect(Object.keys(shown).at(-1)).toBe('ad');
       expect(shown).toMatchObject({ contentId: cats, text: 'A cat #cats', tags: ['cats'] });
       expect(await content(dogs)).not.toHaveProperty('ad');
 
       const always = await textAd(root, 'Everywhere');
       await ctx.compact();
-      expect((await content(dogs)).ad).toEqual({ adId: always.adId, label: 'Sponsored', kind: 'text', text: 'Everywhere' });
+      expect((await content(dogs)).ad).toEqual({ adId: always.adId, kind: 'text', text: 'Everywhere' });
       const seen = new Set<string>();
       for (let i = 0; i < 40; i++) seen.add((await content(cats)).ad.text);
       expect([...seen].sort()).toEqual(['Cat food', 'Everywhere']);
@@ -647,12 +662,12 @@ for (const target of TARGETS) {
       await textAd(posted.root, 'Fresh coffee');
       await ctx.compact();
       expect(await feed('tags=news')).not.toHaveProperty('ads');
-      expect(ok(await req(null, 'GET', `/content/${shown}`)).ad).toMatchObject({ label: 'Sponsored', text: 'Fresh coffee' });
+      expect(ok(await req(null, 'GET', `/content/${shown}`)).ad).toMatchObject({ text: 'Fresh coffee' });
       await ctx.close();
 
       // Neither, which is how a server starts: ads are kept and changed as ever, and none is published or shown.
       const off = await setup({ monetization: {} });
-      expect(ctx.config.monetization).toEqual({ feedAds: false, postAds: false });
+      expect(ctx.config.monetization).toEqual({ feedAds: false, postAds: false, sponsoredLabel: false, incentives: NO_INCENTIVES });
       const [unsold] = await posts(off.alice, 3);
       const ad = await textAd(off.root, 'Fresh coffee');
       expect(ad.status).toBe('live');
@@ -661,6 +676,30 @@ for (const target of TARGETS) {
       expect(await feed('tags=news')).not.toHaveProperty('ads');
       expect(ok(await req(null, 'GET', `/content/${unsold}`))).not.toHaveProperty('ad');
       expect((await list(off.root)).ads).toMatchObject([{ adId: ad.adId }]);
+    });
+
+    it('marks its ads "Sponsored" where the server turns that on: in a feed, in its RSS, and at the end of a post', async () => {
+      const { root, alice } = await setup({ monetization: { feedAds: true, postAds: true, sponsoredLabel: true } });
+      const [contentId] = await posts(alice, 3);
+      const ad = await textAd(root, 'Fresh coffee', { url: 'https://coffee.example/' });
+      await ctx.compact();
+
+      // The label goes after the ad's id, in a feed and with a post alike.
+      const shown = { adId: ad.adId, label: 'Sponsored', kind: 'text', text: 'Fresh coffee', url: clickUrl(ad.adId) };
+      const [inFeed] = (await feed('tags=news')).ads!;
+      expect(inFeed).toEqual({ ...shown, position: 3 });
+      expect(Object.keys(inFeed!)).toEqual(['adId', 'label', 'kind', 'text', 'url', 'position']);
+      expect(ok(await req(null, 'GET', `/content/${contentId}`)).ad).toEqual(shown);
+
+      // As RSS, the ad's item is titled with it, not with the ad's text.
+      const rss = await ctx.app.inject({ method: 'GET', url: '/feed?tags=news&format=rss' });
+      expect(rss.statusCode, rss.body).toBe(200);
+      expect(rss.body).toContain(
+        `<item><title>Sponsored</title><link>${clickUrl(ad.adId)}</link><guid isPermaLink="false">ad:${ad.adId}</guid><description>&lt;p&gt;Fresh coffee&lt;/p&gt;</description></item>`,
+      );
+
+      // The admins' own routes give the ad as it is kept, which has no label either way.
+      expect(await read(root, ad.adId)).not.toHaveProperty('label');
     });
 
     it('changes what an update names, and nothing else of the ad', async () => {

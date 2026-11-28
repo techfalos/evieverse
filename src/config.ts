@@ -32,6 +32,23 @@ export const POST_TITLES_SETTINGS = ['on_required', 'on_optional', 'off'] as con
 /** What a server whose operator has set none does with titles (POST_TITLES): every post has one. */
 export const DEFAULT_POST_TITLES: PostTitles = 'on_required';
 
+/**
+ * The networks a server can pay its creators' incentives on (MONETIZATION_INCENTIVES_NETWORK),
+ * which is what says how a creator's payout address is written (src/payoutAddress.ts): `bitcoin`,
+ * `evm` (Ethereum, and every chain whose addresses are Ethereum's: Base, Arbitrum, Polygon...)
+ * or `solana`.
+ */
+export const PAYOUT_NETWORKS = ['bitcoin', 'evm', 'solana'] as const;
+
+/** How a server can share the pool of its incentives among the creators it pays (MONETIZATION_INCENTIVES_PAYOUT): in equal parts (`even`), or half to the first, a quarter to the second, and so on (`laddered`). */
+export const PAYOUT_TYPES = ['even', 'laddered'] as const;
+
+/** The most creators a server's incentives can pay in a period (MONETIZATION_INCENTIVES_TOP). */
+export const MAX_PAYOUT_PLACES = 100;
+
+/** How many decimal places an amount of the incentives has at most: what the pool is given with, and what a share of it is cut to. */
+export const PAYOUT_DECIMALS = 8;
+
 /** What a server that is given no Redis says, rather than start: every process keeps the feed index there, so none runs without it. */
 const REDIS_URL_NEEDED = 'REDIS_URL is not set: the server needs the redis:// or rediss:// URL of a Redis or Valkey server, which holds the feed index';
 
@@ -165,6 +182,16 @@ const ENV_MAP: Record<string, string> = {
   SEARCH_MAX_KEYWORDS: 'search.maxKeywords',
   MONETIZATION_FEED_ADS: 'monetization.feedAds',
   MONETIZATION_POST_ADS: 'monetization.postAds',
+  MONETIZATION_SPONSORED_LABEL: 'monetization.sponsoredLabel',
+  MONETIZATION_INCENTIVES: 'monetization.incentives.enabled',
+  MONETIZATION_INCENTIVES_NETWORK: 'monetization.incentives.network',
+  MONETIZATION_INCENTIVES_CURRENCY: 'monetization.incentives.currency',
+  MONETIZATION_INCENTIVES_POOL: 'monetization.incentives.pool',
+  MONETIZATION_INCENTIVES_TOP: 'monetization.incentives.top',
+  MONETIZATION_INCENTIVES_PAYOUT: 'monetization.incentives.payout',
+  MONETIZATION_INCENTIVES_INTERVAL_DAYS: 'monetization.incentives.intervalDays',
+  MONETIZATION_INCENTIVES_ACCOUNTS_PER_MONTH: 'monetization.incentives.accountsPerMonth',
+  MONETIZATION_INCENTIVES_FULL_WEIGHT_MONTHS: 'monetization.incentives.fullWeightMonths',
 };
 
 /**
@@ -193,7 +220,7 @@ const EMPTY_SECTIONS: Json = {
   inbox: {},
   export: {},
   search: {},
-  monetization: {},
+  monetization: { incentives: {} },
 };
 
 /** A setting that is a whole number above zero, given as a number or as the string the environment has it in; `def` where it isn't set. */
@@ -998,16 +1025,71 @@ const ConfigSchema = z.object({
   }),
 
   /**
-   * Where the server shows the ads its admins keep (/monetization/ads), each with the word
-   * "Sponsored". Both are off unless turned on: a server that turns on neither shows no ad, whatever
-   * ads it has. The compactor publishes the ads where either is on, so it takes the same settings.
+   * Where the server shows the ads its admins keep (/monetization/ads), and whether it marks them
+   * "Sponsored". All are off unless turned on: a server that turns on neither place shows no ad,
+   * whatever ads it has. The compactor publishes the ads where either place is on, so it takes
+   * those two settings as the API has them.
    */
   monetization: z.object({
     /** Hashtag feeds (GET /feed) come with ads to show before the 3rd, 10th and 17th post of each page. */
     feedAds: bool(false),
     /** A post (GET /content/:contentId) comes with an ad to show at its end. */
     postAds: bool(false),
+    /**
+     * Every ad is sent with `label`, the word "Sponsored" in the language the request is answered
+     * in, for a client to show beside it, and is titled with it in an RSS feed. Off, an ad has no
+     * `label`: it is told from a post only by where it is in the response (`ads`, `ad`). GET
+     * /rules gives the setting to anyone who asks, as `sponsoredLabel`.
+     */
+    sponsoredLabel: bool(false),
+    /**
+     * The incentives the server offers its creators (src/incentives.ts): a pool of a
+     * cryptocurrency, shared at the end of every payout interval among the creators with the
+     * highest engagement scores. Off unless turned on, and then the network, the currency and
+     * the pool have to be set. The server pays nobody itself and holds no key: it works out who
+     * is owed what (the engagement job, which the job runner runs: src/jobs.ts), and its admins
+     * pay from wallets of their own. The compactor takes none of these.
+     */
+    incentives: z.object({
+      /** Whether the server offers incentives (MONETIZATION_INCENTIVES): creators set payout addresses, the engagement job scores them, and periods close with payouts. */
+      enabled: bool(false),
+      /** The network the pool is paid on (PAYOUT_NETWORKS), which is the network a creator's payout address has to be of. */
+      network: z.enum(PAYOUT_NETWORKS).optional(),
+      /** What the pool is in, as the server shows it: the ticker of a coin or a token of that network (BTC, ETH, USDC, SOL). A label: the server looks nothing up by it. */
+      currency: z
+        .string()
+        .trim()
+        .regex(/^[A-Za-z0-9]{1,16}$/, 'MONETIZATION_INCENTIVES_CURRENCY is a ticker of 1 to 16 letters and digits, such as BTC or USDC')
+        .optional(),
+      /** The pool of one payout interval, in that currency: a decimal above zero, with PAYOUT_DECIMALS decimal places at most ("0.05", "2500"). */
+      pool: z
+        .union([z.string(), z.number().transform(String)])
+        .transform((pool) => pool.trim())
+        .refine((pool) => new RegExp(`^\\d{1,18}(\\.\\d{1,${PAYOUT_DECIMALS}})?$`).test(pool) && /[1-9]/.test(pool), {
+          message: `MONETIZATION_INCENTIVES_POOL is an amount above zero, written as a decimal with at most ${PAYOUT_DECIMALS} decimal places, such as 0.05 or 2500`,
+        })
+        .optional(),
+      /** How many creators a period pays: the ones with the highest engagement scores (MAX_PAYOUT_PLACES at most). */
+      top: z.coerce.number().int().positive().max(MAX_PAYOUT_PLACES).default(10),
+      /** How the pool is shared among them (PAYOUT_TYPES): `even`, a `top`th of it each, or `laddered`, half of it to the first, a quarter to the second, and so on. */
+      payout: z.enum(PAYOUT_TYPES).default('even'),
+      /** The payout interval, in days: how long a period is. A change holds from the period after the open one. */
+      intervalDays: z.coerce.number().int().positive().max(3660).default(30),
+      /** Of the users who liked a creator's posts, how many of those who registered in the same calendar month (UTC) count toward the creator's score: the ones whose own posts are liked most. */
+      accountsPerMonth: int(10),
+      /** How many months old an account is when its like weighs the most it can: a like weighs 1 from an account in its first month, and one more for each month after, up to this. */
+      fullWeightMonths: z.coerce.number().int().positive().max(1200).default(12),
+    }),
   }),
+}).refine((c) => !c.monetization.incentives.enabled || c.monetization.incentives.network !== undefined, {
+  path: ['monetization', 'incentives', 'network'],
+  message: `MONETIZATION_INCENTIVES needs MONETIZATION_INCENTIVES_NETWORK: the network the incentives are paid on, one of ${PAYOUT_NETWORKS.join(', ')}`,
+}).refine((c) => !c.monetization.incentives.enabled || c.monetization.incentives.currency !== undefined, {
+  path: ['monetization', 'incentives', 'currency'],
+  message: 'MONETIZATION_INCENTIVES needs MONETIZATION_INCENTIVES_CURRENCY: what the incentives are paid in, such as BTC or USDC',
+}).refine((c) => !c.monetization.incentives.enabled || c.monetization.incentives.pool !== undefined, {
+  path: ['monetization', 'incentives', 'pool'],
+  message: 'MONETIZATION_INCENTIVES needs MONETIZATION_INCENTIVES_POOL: the amount shared among the creators each payout interval, such as 0.05',
 }).refine((c) => !c.modified || c.sourceUrl !== null, {
   path: ['sourceUrl'],
   message: 'EVIEVERSE_MODIFIED needs EVIEVERSE_SOURCE_URL: where the source code of this modified version can be obtained',
@@ -1075,6 +1157,12 @@ export type Config = z.infer<typeof ConfigSchema>;
 
 /** One of the things a server can say of content made with generative AI (GEN_AI_SETTINGS). */
 export type GenAi = (typeof GEN_AI_SETTINGS)[number];
+
+/** One of the networks a server can pay incentives on (PAYOUT_NETWORKS). */
+export type PayoutNetwork = (typeof PAYOUT_NETWORKS)[number];
+
+/** One of the ways a server can share the pool of its incentives (PAYOUT_TYPES). */
+export type PayoutType = (typeof PAYOUT_TYPES)[number];
 
 /** One of the things a server can do with a post's title (POST_TITLES_SETTINGS). */
 export type PostTitles = (typeof POST_TITLES_SETTINGS)[number];

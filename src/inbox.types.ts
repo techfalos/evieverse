@@ -11,6 +11,8 @@ export interface InboxRow {
   comment_id: string | null;
   tag: string | null;
   body: string | null;
+  /** The users a message's text mentions, as its row holds them (see mentionsOf in src/inbox.ts); null on a message that mentions nobody, and on a notice. */
+  mentions: string | null;
   created_at: number;
   read_at: number | null;
 }

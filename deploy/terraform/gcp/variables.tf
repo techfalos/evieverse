@@ -61,6 +61,18 @@ variable "gateway_region" {
   default     = ""
 }
 
+variable "jobs_schedule" {
+  description = "When the server's scheduled jobs are looked at, as a cron expression in UTC: \"0 * * * *\" is every hour. Each time, a Cloud Run job runs the jobs that are due and ends; with none due, or none turned on, it ends at once. The jobs are the engagement scores and payouts of creator incentives (MONETIZATION_INCENTIVES in `environment`), which are due once a day and when a payout interval ends, so the schedule is how long after its end an interval may be closed. Empty: no schedule, for a server that turns no job on; `jobs_command` still runs them by hand."
+  type        = string
+  default     = "0 * * * *"
+}
+
+variable "jobs_scheduler_region" {
+  description = "Region of the Cloud Scheduler job that starts the scheduled jobs, which runs in fewer regions than Cloud Run. Empty: `region`."
+  type        = string
+  default     = ""
+}
+
 variable "upload_origins" {
   description = "Origins whose pages may send files straight to the content bucket with an upload link. The link itself is the permission; this only tells browsers which pages may use one."
   type        = list(string)

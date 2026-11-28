@@ -47,6 +47,16 @@ output "rebuild_command" {
   value       = "gcloud run jobs execute ${google_cloud_run_v2_job.rebuild.name} --project ${var.project_id} --region ${var.region} --wait"
 }
 
+output "jobs" {
+  description = "The scheduled jobs: the Cloud Run job that runs the ones that are due, and the schedule that starts it (null with none)."
+  value       = { job = google_cloud_run_v2_job.jobs.name, schedule = local.jobs_scheduled ? var.jobs_schedule : null }
+}
+
+output "jobs_command" {
+  description = "Runs the scheduled jobs that are due now, as a one-off job: what the schedule does."
+  value       = "gcloud run jobs execute ${google_cloud_run_v2_job.jobs.name} --project ${var.project_id} --region ${var.region} --wait"
+}
+
 output "admin_user_id" {
   description = "userId of the admin account."
   value       = local.admin_user_id

@@ -37,7 +37,9 @@ import {
  * path: object store, summaries, database and the feed queue. Each request runs on its own clock, set back
  * in time, which spreads the posts over the last SEED_DAYS days while requests run concurrently. Summaries
  * use the real clock, so only posts younger than SUMMARY_HOT_DAYS are also kept in Redis. A final
- * `--rebuild` compaction on the real clock builds the day indexes, as after Redis lost its data.
+ * `--rebuild` compaction on the real clock builds the day indexes, as after Redis lost its data, and counts
+ * the posts as it writes them out: the server's, and each hashtag's. A testbed that was seeded before posts
+ * were counted isn't seeded again: its posts are counted the next time this runs, by a reindex.
  */
 
 const OUT = process.env.SEED_OUT ?? '/out';
@@ -69,9 +71,25 @@ const clock = new AsyncLocalStorage<number>();
 const { close, ...deps } = await bootstrap(config, () => clock.getStore() ?? Date.now());
 const { db } = deps;
 
+/** How many posts the server has counted (`postCount` of GET /rules), which is what its compactor keeps as it writes posts out. */
+async function countedPosts(): Promise<number> {
+  const row = await db.selectFrom('server_counts').select('post_count').where('id', '=', 'server').executeTakeFirst();
+  return Number(row?.post_count ?? 0);
+}
+
 const { n: existingUsers } = await db.selectFrom('users').select(db.fn.countAll<number>().as('n')).executeTakeFirstOrThrow();
 if (Number(existingUsers) > 0) {
+  // A testbed that was seeded before the server counted its posts has posts and counts of 0: the schema is
+  // brought up to date as this starts, and the posts were written out long ago. The reindex counts them, for
+  // the server and for each hashtag, as it does on any server that had posts before (`compactor reindex`).
+  const { n: seededPosts } = await db.selectFrom('content').select(db.fn.countAll<number>().as('n')).executeTakeFirstOrThrow();
+  const uncounted = existsSync(USERS_FILE) && Number(seededPosts) > 0 && (await countedPosts()) === 0;
   await close();
+  if (uncounted) {
+    log(`counting the ${seededPosts} posts that were seeded before posts were counted`);
+    execFileSync(compactorPath(), ['reindex'], { stdio: 'inherit', env: { ...process.env, LOG_LEVEL: 'warn' } });
+    log('counted the posts');
+  }
   if (existsSync(USERS_FILE)) {
     log(`already seeded (${existingUsers} users); run \`docker compose -f testbed/docker-compose.yml down -v\` to start over`);
     process.exit(0);
@@ -370,6 +388,13 @@ if (Number(span.first) > start - (DAYS - 7) * DAY) {
 log('rebuilding the feed index');
 execFileSync(compactorPath(), ['--rebuild', '--once'], { stdio: 'inherit', env: { ...process.env, LOG_LEVEL: 'warn' } });
 log('rebuilt the feed index');
+
+// That pass wrote every post out, which is what counts it: for the server (`postCount` of GET /rules), and for
+// each of its hashtags (GET /tags, which lists them by it with sort=popular).
+const postCount = await countedPosts();
+if (postCount === 0) throw new Error('the posts were not counted: the server says it has none');
+const popular = (await app.inject({ method: 'GET', url: '/tags?sort=popular&limit=5' })).json() as { tags: { tag: string; postCount: number }[] };
+log(`counted ${postCount} posts; the hashtags with the most: ${popular.tags.map((t) => `#${t.tag} (${t.postCount})`).join(', ')}`);
 
 const checks = [
   '/feed?tags=news&hours=24',

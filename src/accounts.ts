@@ -15,7 +15,8 @@ import { msg } from './language.js';
  *   1. closeAccount, which the request does. The user is marked deleted (`users.deleted_at`) and
  *      is gone from then on: their keys are revoked, no lookup finds them, they hold no role, and
  *      their follows, blocks, mutes, reports and moderation of hashtags are
- *      removed. Their content
+ *      removed, and so is their payout address, with the payouts they were still owed made void
+ *      (src/incentives.ts). Their content
  *      is set for deletion, so it is 404 at once, and gone from feeds once the compactor has run.
  *   2. purgeAccounts, which deletes the row once none of their content is left, and what still
  *      cascades goes with it (likes, inbox, keys, the posts they pinned). The request does it when
@@ -51,6 +52,9 @@ type AccountDeps = SweepDeps & ImageDeps & Pick<AppDeps, 'follows' | 'publishers
 
 /** Users per read of their follows, well within every dialect's limit on parameters. */
 const SYNC_BATCH = 500;
+
+/** What a payout that was still owed to an account says of why it is void, once the account is closed (`incentive_payouts.note`). */
+export const ACCOUNT_CLOSED = 'account closed';
 
 type Closed =
   | { kind: 'closed'; at: number; followers: string[] }
@@ -91,6 +95,9 @@ function retire(db: Db, userId: string, keeperId: string | null, at: number): Pr
     await trx.deleteFrom('tag_moderators').where('user_id', '=', userId).execute();
     await trx.deleteFrom('reports').where('user_id', '=', userId).execute();
     await trx.deleteFrom('comment_reports').where('user_id', '=', userId).execute();
+    // Where they asked to be paid the server's incentives goes at once, and what the server still owed them is owed to nobody (src/incentives.ts).
+    await trx.deleteFrom('payout_addresses').where('user_id', '=', userId).execute();
+    await trx.updateTable('incentive_payouts').set({ status: 'void', settled_at: at, note: ACCOUNT_CLOSED }).where('user_id', '=', userId).where('status', '=', 'pending').execute();
     // The messages the user sent stay with their recipients, as one from an account that is gone.
     await trx.updateTable('inbox').set({ sender_id: null }).where('sender_id', '=', userId).execute();
 

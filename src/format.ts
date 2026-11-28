@@ -1,9 +1,10 @@
 import type { Mention } from './mentions.types.js';
 
 /**
- * The formatting of the text users write: a text post's text, a caption, and a comment's text.
- * It is a small subset of Markdown and no HTML. A tag is the characters it is written with, as in
- * any text: nothing here reads one, and a client shows it as written.
+ * The formatting of the text users write: a text post's text, a caption, a comment's text, and
+ * a message one user sends another. It is a small subset of Markdown and no HTML. A tag is the
+ * characters it is written with, as in any text: nothing here reads one, and a client shows it
+ * as written.
  *
  * The server stores a text as it was sent, and so do its responses give it. It reads the
  * formatting for two things: to cut a preview that is whole (cutFormatted), and to read a text

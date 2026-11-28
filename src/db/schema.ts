@@ -558,8 +558,10 @@ export interface InboxTable {
   comment_id: string | null;
   /** The hashtag a notice is about. */
   tag: string | null;
-  /** A message's text; on a notice about content, the start of the post; on a notice with facts of its own, those as JSON (`DETAILED` in src/inbox.ts). */
+  /** A message's text, as it was sent, which is a formatted text (src/format.ts); on a notice about content, the start of the post; on a notice with facts of its own, those as JSON (`DETAILED` in src/inbox.ts). */
   body: string | null;
+  /** The users a message's text mentions, as JSON: `[{ userId, username }]` (`storedMentions` in src/inbox.ts); null on a message that mentions nobody, and on a notice. */
+  mentions: string | null;
   created_at: number;
   /** When its owner marked it as read; null until then. */
   read_at: number | null;
@@ -698,6 +700,135 @@ export interface ServerCountsTable {
   post_count: Generated<number>;
 }
 
+/**
+ * One row ('server'), once an admin has chosen: what the server says of the privacy of the data
+ * stored in it, which GET /rules gives (`privacy`) and its admins set (PUT /rules/privacy). No
+ * row on a server whose admins have chosen nothing, which says nothing of it.
+ */
+export interface ServerPrivacyTable {
+  id: string;
+  /** `not_shared`: the statement that the data stored in the instance will not be copied externally, exported, or sold. `policy`: the address of the server's privacy policy (`policy_url`). */
+  kind: string;
+  /** The address of the privacy policy, an http or https URL; null unless `kind` is `policy`. */
+  policy_url: string | null;
+  /** When an admin last changed what the row says. */
+  updated_at: number;
+}
+
+/**
+ * A scheduled job, one row each (src/jobs/scheduler.ts): when it is next due, and which runner
+ * has it. A runner takes a job that is due with one UPDATE of its row, which only one wins.
+ */
+export interface ScheduledJobsTable {
+  /** The job, as the code names it (`engagement`). */
+  name: string;
+  /** When the job is next due. 0: at once. */
+  next_run_at: Generated<number>;
+  /** The runner that has the job, by the id it made up as it started; null once it is done with it. */
+  claimed_by: string | null;
+  /** Until when the job is that runner's, which renews it as it works. Once it has passed, the job is anyone's again. 0: nobody's. */
+  claimed_until: Generated<number>;
+  /** When a runner last took the job. */
+  last_started_at: number | null;
+  /** When a run of it last finished without an error. */
+  last_finished_at: number | null;
+  /** What the last run failed with, cut short; null once a run finishes without an error. */
+  last_error: string | null;
+}
+
+/**
+ * Where a creator asks to be paid their share of the server's incentives: one public receiving
+ * address a user, and the only thing of a wallet the server holds (src/payoutAddress.ts). Only
+ * its user and the admins read it.
+ */
+export interface PayoutAddressesTable {
+  user_id: string;
+  /** The network the address is of: `bitcoin`, `evm` or `solana`, as the server paid on when it was set. */
+  network: string;
+  /** The address, as its network writes one. */
+  address: string;
+  created_at: number;
+  /** When the user last changed it. */
+  updated_at: number;
+}
+
+/** A payout interval of the server's incentives (src/jobs/engagement.ts): they run back to back, and the one that isn't closed is the open one. */
+export interface IncentivePeriodsTable {
+  id: string;
+  /** The period is the likes given from here... */
+  starts_at: number;
+  /** ...up to, and not at, here. */
+  ends_at: number;
+  /** When its scores were last worked out; null until they first are. */
+  scored_at: number | null;
+  /** When the job closed it and made its payouts; null while it is open. */
+  closed_at: number | null;
+  /** The terms it was closed on, as the settings were then; each null while it is open. How many creators are paid. */
+  places: number | null;
+  /** How the pool is shared: `even` or `laddered`. */
+  payout: string | null;
+  /** The pool, as a decimal. */
+  pool: string | null;
+  /** What the pool is in (BTC, USDC). */
+  currency: string | null;
+  /** The network it is paid on. */
+  network: string | null;
+}
+
+/** What a user's like weighs, for the engagement job, which empties and fills the table on each run: the likes of all of their posts that count. */
+export interface EngagementInfluenceTable {
+  user_id: string;
+  likes: number;
+  /** When the user registered, which is what their like is weighted by. */
+  account_created_at: number;
+}
+
+/** Who liked whose posts in the period being scored, for the engagement job, which empties and fills the table on each run. */
+export interface EngagementLikersTable {
+  creator_id: string;
+  liker_id: string;
+}
+
+/** A creator's engagement score in a period (see scoreOf in src/incentives.ts). Only admins read one. */
+export interface EngagementScoresTable {
+  period_id: string;
+  user_id: string;
+  score: number;
+  /** How many users' likes the score counts. */
+  likers: number;
+  /** When the run that worked it out started. */
+  computed_at: number;
+}
+
+/** What the server owes a creator for a period it closed: one row for each place that was filled. An admin pays it, and records that here. */
+export interface IncentivePayoutsTable {
+  id: string;
+  period_id: string;
+  /** 1 for the highest score, and so on. */
+  place: number;
+  /** The creator. No foreign key: the row outlasts the account. */
+  user_id: string;
+  /** The creator's score when the period closed. */
+  score: number;
+  /** What the place is owed, as a decimal. */
+  amount: string;
+  currency: string;
+  /** Where it is to be paid, as the creator's address was when the period closed. */
+  network: string;
+  address: string;
+  /** `pending`, `paid` or `void`. */
+  status: Generated<string>;
+  /** The transaction that paid it, as the admin gave it; null unless paid. */
+  tx_id: string | null;
+  /** When it was marked paid or void; null while pending. */
+  settled_at: number | null;
+  /** The admin who marked it; null while pending, and where the server voided it itself. */
+  settled_by: string | null;
+  /** What the admin said of a void, or why the server voided it. */
+  note: string | null;
+  created_at: number;
+}
+
 /** The database's tables by name, each with the type of its rows: what Kysely checks every query against (`Db`). */
 export interface Database {
   users: UsersTable;
@@ -734,6 +865,14 @@ export interface Database {
   monetization: MonetizationTable;
   search_terms: SearchTermsTable;
   server_counts: ServerCountsTable;
+  server_privacy: ServerPrivacyTable;
+  scheduled_jobs: ScheduledJobsTable;
+  payout_addresses: PayoutAddressesTable;
+  incentive_periods: IncentivePeriodsTable;
+  engagement_influence: EngagementInfluenceTable;
+  engagement_likers: EngagementLikersTable;
+  engagement_scores: EngagementScoresTable;
+  incentive_payouts: IncentivePayoutsTable;
 }
 
 export type ContentRow = Selectable<ContentTable>;

@@ -4,6 +4,7 @@ import { plainText } from './format.js';
 import type { InboxRow, Notice } from './inbox.types.js';
 import { msg, type MessageKey } from './language.js';
 import type { Message } from './language.types.js';
+import type { Mention } from './mentions.types.js';
 import { effectiveMeta } from './pending.js';
 import type { ContentMeta } from './storage/index.js';
 import { iso } from './time.js';
@@ -15,6 +16,13 @@ import { iso } from './time.js';
  * hashtag's moderator or no longer being one (src/moderation/activity.ts), and of the posts
  * and comments that mention them (src/mentions.ts). This is what a
  * notice is, and how one is left; the routes are in routes/inbox.ts.
+ *
+ * A message is a formatted text, as a post's text and a comment's are (src/format.ts): its row
+ * holds it as it was sent (`body`), and the users it mentions beside it (`mentions`), found when
+ * it was sent (resolveMentions in src/mentions.ts). A response gives the two together, and
+ * whoever shows the message reads its text with them. A mention in a message is a link to the
+ * user's profile and nothing more: the user it names isn't sent the message, and is told
+ * nothing. A notice is no formatted text: what it says and what it quotes are shown as written.
  */
 
 /** The longest message one user can send another, which is what `inbox.body` holds. */
@@ -76,6 +84,12 @@ const EXCERPT_CHARS = 200;
  *   tag_moderator_lapsed   the user's time as a moderator of the hashtag ended by itself: they did
  *                          nothing as one for TAG_MODERATOR_INACTIVE_DAYS. Left by the compactor
  *                          (src/moderation/activity.ts)
+ *   payout_address_changed the address the user is paid the server's incentives at was set, or
+ *                          changed (PUT /users/:userId/payout-address). Left for the user, who is
+ *                          the one who did it, unless someone else has their key: see DETAILED
+ *   payout_address_removed ...or was removed
+ *   payout_sent            an admin recorded that the user's share of a payout period was paid,
+ *                          with the transaction that paid it (routes/incentives.ts)
  */
 export const NOTICES = {
   post_held: 'notice.post_held',
@@ -111,6 +125,9 @@ export const NOTICES = {
   tag_moderator_added: 'notice.tag_moderator_added',
   tag_moderator_removed: 'notice.tag_moderator_removed',
   tag_moderator_lapsed: 'notice.tag_moderator_lapsed',
+  payout_address_changed: 'notice.payout_address_changed',
+  payout_address_removed: 'notice.payout_address_removed',
+  payout_sent: 'notice.payout_sent',
 } as const satisfies Record<string, MessageKey>;
 
 export type NoticeKind = keyof typeof NOTICES;
@@ -122,9 +139,19 @@ export const MESSAGE = 'message';
  * The notices that quote no post, and are of something that happened: their `body` is the facts
  * of it as JSON, each a text or a number. A response gives them as the notice's `details`, in
  * place of an excerpt, and the notice's message says them by their names ({username}, {at}).
- * The notice of a claim to a hashtag is one: who claimed it ({userId}, {username}).
+ * The notice of a claim to a hashtag is one: who claimed it ({userId}, {username}). So are the
+ * notices of a payout address ({network}, and never the address) and of a payout that was sent
+ * ({amount}, {currency}, {network}, {txId}).
  */
-const DETAILED: ReadonlySet<string> = new Set<NoticeKind>(['csam_match_refused', 'csam_match_held', 'csam_video_refused', 'tag_claimed']);
+const DETAILED: ReadonlySet<string> = new Set<NoticeKind>([
+  'csam_match_refused',
+  'csam_match_held',
+  'csam_video_refused',
+  'tag_claimed',
+  'payout_address_changed',
+  'payout_address_removed',
+  'payout_sent',
+]);
 
 /**
  * The notices of a file that matched the pdq plugin's list, whose facts name the item of the
@@ -162,13 +189,36 @@ function detailsOf({ kind, body }: Pick<InboxRow, 'kind' | 'body'>): Record<stri
   }
 }
 
+/** The users a message's text mentions, as its row holds them (`inbox.mentions`): null for a message that mentions nobody. */
+export function storedMentions(mentions: readonly Mention[]): string | null {
+  return mentions.length > 0 ? JSON.stringify(mentions.map(({ userId, username }) => ({ userId, username }))) : null;
+}
+
+/** The mentions a message's row holds, in their order. None for a row that holds none, or holds what isn't a list of them. */
+export function mentionsOf(stored: string | null): Mention[] {
+  if (stored === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((m: unknown): Mention[] => {
+      if (typeof m !== 'object' || m === null) return [];
+      const { userId, username } = m as Record<string, unknown>;
+      return typeof userId === 'string' && typeof username === 'string' ? [{ userId, username }] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
 /**
  * What is in an inbox, as responses give it: the inbox's own list, and its user's export. A
- * message has who wrote it and its text. A notice has its kind, the post and hashtag it is
- * about, the start of that post, and what it says, which `say` puts in its reader's language.
- * One that holds facts in place of a post's start (see DETAILED) has them as `details`. The
- * notice of a mention has who made it (`from`, as a message has), the post it is in, the comment
- * if it is in one (`commentId`), and the start of the text that mentions the user.
+ * message has who wrote it, its text as it was sent, which is a formatted text, and the users
+ * the text mentions (`mentions`), where it mentions any. A notice has its kind, the post and
+ * hashtag it is about, the start of that post, and what it says, which `say` puts in its
+ * reader's language. One that holds facts in place of a post's start (see DETAILED) has them as
+ * `details`. The notice of a mention has who made it (`from`, as a message has), the post it is
+ * in, the comment if it is in one (`commentId`), and the start of the text that mentions the
+ * user.
  */
 export function inboxItem(r: InboxRow, say: (text: Message) => string) {
   const details = detailsOf(r);
@@ -176,11 +226,14 @@ export function inboxItem(r: InboxRow, say: (text: Message) => string) {
   // No sender: their account is gone.
   const from = r.sender_id !== null && r.username !== null ? { userId: r.sender_id, username: r.username } : null;
   if (r.kind === MESSAGE) {
+    const mentions = mentionsOf(r.mentions);
     return {
       messageId: r.id,
       kind: r.kind,
       from,
       text: r.body ?? '',
+      // Whom the text mentions, which it is read with (parseFormatted in src/format.ts). Left out of a message that mentions nobody, as of a comment.
+      ...(mentions.length > 0 && { mentions }),
       ...times,
     };
   }

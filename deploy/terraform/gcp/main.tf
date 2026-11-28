@@ -115,6 +115,7 @@ resource "google_project_service" "apis" {
   for_each = toset([
     "apigateway.googleapis.com",
     "artifactregistry.googleapis.com",
+    "cloudscheduler.googleapis.com",
     "compute.googleapis.com",
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
@@ -887,4 +888,126 @@ resource "google_cloud_run_v2_job" "rebuild" {
   }
 
   depends_on = [terraform_data.migrate, local.ready]
+}
+
+# ---------------------------------------------------------------- scheduled jobs
+
+# The server's scheduled jobs (src/jobs): today the engagement scores and the payouts of a server
+# that offers creator incentives (MONETIZATION_INCENTIVES in `environment`). Where a server is run
+# in containers a job runner stays up beside the compactor. Here Cloud Scheduler starts one
+# instead, as a Cloud Run job, which runs the jobs that are due and ends (`node dist/jobs.js
+# --once`). What is due, and who is doing it, is in the database, so a run with nothing due ends
+# at once, as does one on a server with no job turned on, and a run that starts while another is
+# still working leaves the other's job alone. The same image and settings as the compactor.
+resource "google_cloud_run_v2_job" "jobs" {
+  name                = "${var.name}-jobs"
+  location            = var.region
+  deletion_protection = false
+
+  template {
+    task_count = 1
+    template {
+      service_account       = google_service_account.app.email
+      execution_environment = "EXECUTION_ENVIRONMENT_GEN2"
+      timeout               = "86400s"
+      # A run that fails is not tried again: the next one on the schedule runs what was due.
+      max_retries = 0
+
+      vpc_access {
+        egress = "PRIVATE_RANGES_ONLY"
+        network_interfaces {
+          network    = google_compute_network.main.id
+          subnetwork = google_compute_subnetwork.main.id
+        }
+      }
+
+      volumes {
+        name = "cloudsql"
+        cloud_sql_instance {
+          instances = [google_sql_database_instance.main.connection_name]
+        }
+      }
+
+      containers {
+        image   = local.image
+        command = ["node"]
+        args    = ["dist/jobs.js", "--once"]
+        resources {
+          limits = { cpu = "1", memory = "512Mi" }
+        }
+        dynamic "env" {
+          for_each = local.env
+          content {
+            name  = env.key
+            value = env.value
+          }
+        }
+        dynamic "env" {
+          for_each = local.secret_env
+          content {
+            name = env.key
+            value_source {
+              secret_key_ref {
+                secret  = env.value
+                version = local.secret_versions[env.key]
+              }
+            }
+          }
+        }
+        volume_mounts {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
+      }
+    }
+  }
+
+  depends_on = [terraform_data.migrate, local.ready]
+}
+
+locals {
+  # No schedule where `jobs_schedule` is empty: the job is still there to be run by hand.
+  jobs_scheduled = trimspace(var.jobs_schedule) != ""
+}
+
+# What Cloud Scheduler starts the job as: an account that may run this one job, and nothing else.
+resource "google_service_account" "scheduler" {
+  count        = local.jobs_scheduled ? 1 : 0
+  account_id   = "${var.name}-jobs"
+  display_name = "Evieverse scheduled jobs"
+  depends_on   = [google_project_service.apis]
+}
+
+resource "google_cloud_run_v2_job_iam_member" "scheduler" {
+  count    = local.jobs_scheduled ? 1 : 0
+  name     = google_cloud_run_v2_job.jobs.name
+  location = var.region
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.scheduler[0].email}"
+}
+
+resource "google_cloud_scheduler_job" "jobs" {
+  count       = local.jobs_scheduled ? 1 : 0
+  name        = "${var.name}-jobs"
+  description = "Runs the server's scheduled jobs that are due (node dist/jobs.js --once)."
+  region      = var.jobs_scheduler_region != "" ? var.jobs_scheduler_region : var.region
+  schedule    = var.jobs_schedule
+  time_zone   = "Etc/UTC"
+  # Starting the job is all the request does: it doesn't wait for the run to end.
+  attempt_deadline = "180s"
+
+  retry_config {
+    retry_count = 0
+  }
+
+  http_target {
+    http_method = "POST"
+    uri         = "https://run.googleapis.com/v2/projects/${var.project_id}/locations/${var.region}/jobs/${google_cloud_run_v2_job.jobs.name}:run"
+    oauth_token {
+      service_account_email = google_service_account.scheduler[0].email
+      scope                 = "https://www.googleapis.com/auth/cloud-platform"
+    }
+  }
+
+  depends_on = [google_project_service.apis, google_cloud_run_v2_job_iam_member.scheduler]
 }

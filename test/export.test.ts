@@ -123,11 +123,11 @@ for (const target of TARGETS) {
       ok(await req(root, 'PUT', `/tags/spam/muted/${alice.userId}`), 201);
       const appointedAt = tick();
       ok(await req(root, 'PUT', `/tags/news/moderators/${alice.userId}`), 201);
-      // Her messages.
+      // Her messages, each a formatted text, with whom it mentions.
       tick();
-      ok(await req(bob, 'POST', '/messages', { to: alice.userId, text: 'Hello Alice' }), 201);
+      ok(await req(bob, 'POST', '/messages', { to: alice.userId, text: 'Hello **@alice**' }), 201);
       const sentAt = tick();
-      const sent = ok(await req(alice, 'POST', '/messages', { to: bob.userId, text: 'Hello Bob' }), 201);
+      const sent = ok(await req(alice, 'POST', '/messages', { to: bob.userId, text: 'Hello Bob, ask @carol' }), 201);
       await ctx.compact();
 
       const [whole, ...more] = await pages(alice);
@@ -241,10 +241,19 @@ for (const target of TARGETS) {
       // Her inbox, oldest first, each as the inbox itself gives it: the notices of her mute and of her appointment, if it left one, and bob's message.
       const inbox = ok(await req(alice, 'GET', `/users/${alice.userId}/inbox`)).inbox as Record<string, unknown>[];
       expect(inbox.map((m) => m.kind)).toContain('tag_muted');
-      expect(inbox.at(0)).toMatchObject({ kind: 'message', from: { userId: bob.userId, username: 'bob' }, text: 'Hello Alice' });
+      expect(inbox.at(0)).toEqual({
+        messageId: expect.any(String),
+        kind: 'message',
+        from: { userId: bob.userId, username: 'bob' },
+        text: 'Hello **@alice**',
+        mentions: [{ userId: alice.userId, username: 'alice' }],
+        sentAt: expect.any(String),
+        readAt: null,
+      });
       expect(ofType(records, 'inbox')).toEqual(inbox.reverse().map((m) => ({ type: 'inbox', ...m })));
+      // What she sent, as its recipient's inbox gives it: the text as written, and whom it mentions.
       expect(ofType(records, 'sentMessage')).toEqual([
-        { type: 'sentMessage', messageId: sent.messageId, to: { userId: bob.userId, username: 'bob' }, text: 'Hello Bob', sentAt },
+        { type: 'sentMessage', messageId: sent.messageId, to: { userId: bob.userId, username: 'bob' }, text: 'Hello Bob, ask @carol', mentions: [{ userId: carol.userId, username: 'carol' }], sentAt },
       ]);
 
       // Each user's export is of what is theirs: bob's has his post and his message, and none of alice's.
@@ -252,8 +261,8 @@ for (const target of TARGETS) {
       expect(ofType(bobsRecords, 'post').map((r) => r.contentId)).toEqual([bobs]);
       expect(ofType(bobsRecords, 'post')[0]).toMatchObject({ likes: 1 });
       expect(ofType(bobsRecords, 'follower')).toEqual([{ type: 'follower', userId: alice.userId, username: 'alice', followedAt }]);
-      expect(ofType(bobsRecords, 'sentMessage').map((r) => r.text)).toEqual(['Hello Alice']);
-      expect(ofType(bobsRecords, 'inbox').map((r) => r.text)).toEqual(['Hello Bob']);
+      expect(ofType(bobsRecords, 'sentMessage').map((r) => [r.text, r.mentions])).toEqual([['Hello **@alice**', [{ userId: alice.userId, username: 'alice' }]]]);
+      expect(ofType(bobsRecords, 'inbox').map((r) => [r.text, r.mentions])).toEqual([['Hello Bob, ask @carol', [{ userId: carol.userId, username: 'carol' }]]]);
       expect(ofType(bobsRecords, 'comment').map((r) => [r.commentId, r.text])).toEqual([[remark.commentId, 'Did not']]);
       expect(ofType(bobsRecords, 'like').concat(ofType(bobsRecords, 'commentLike'), ofType(bobsRecords, 'report'), ofType(bobsRecords, 'block'))).toEqual([]);
       // A user with nothing but an account.

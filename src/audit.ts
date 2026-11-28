@@ -57,7 +57,7 @@ function resultOf(payload: unknown): Record<string, string> {
     const parsed = JSON.parse(payload) as Record<string, unknown>;
     // The fields of a response worth keeping in the record: the ids of what the request made or changed.
     return Object.fromEntries(
-      ['contentId', 'commentId', 'messageId', 'uploadId', 'userId', 'adId', 'ruleId'].flatMap((field) => (typeof parsed[field] === 'string' ? [[field, parsed[field]]] : [])),
+      ['contentId', 'commentId', 'messageId', 'uploadId', 'userId', 'adId', 'ruleId', 'payoutId'].flatMap((field) => (typeof parsed[field] === 'string' ? [[field, parsed[field]]] : [])),
     );
   } catch {
     return {};
