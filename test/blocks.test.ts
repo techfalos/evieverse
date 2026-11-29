@@ -16,7 +16,7 @@ const NO_FOLLOW = "you can't follow this user";
 const UNBLOCK_FIRST = 'you blocked this user: unblock them to follow them';
 
 /** A comment, as far as these tests read it. */
-type CommentItem = { commentId: string; parentId: string | null; author: { userId: string; username: string } | null; text: string; replies: number; status?: string };
+type CommentItem = { commentId: string; parentId: string | null; author: { userId: string; username: string } | null; text: string; replies: number; thread?: CommentItem[]; status?: string };
 type Following = { count: number; truncated: boolean; nextCursor: string | null; records: FeedItem[] };
 
 // What a block does beyond messages (src/blocks.ts). What it does to messages, and the list of blocks itself, are in inbox.test.ts.
@@ -298,6 +298,10 @@ for (const target of TARGETS) {
       expect(hers.count).toBe(4);
       expect(hers.comments[0]).toEqual({ ...(await comments(null, contentId)).comments[0], author: null, text: '', media: null, likes: 0, editedAt: null, status: 'blocked' });
       expect(hers.comments[0]).toMatchObject({ commentId: fromBob, replies: 1 });
+      // So is what he wrote further down, in the replies a comment comes with; what others wrote under his is as it was.
+      const threads = (page: { comments: CommentItem[] }) => page.comments.map((c) => shown({ comments: c.thread ?? [] }));
+      expect(threads(hers)).toEqual([[['carol', 'Carol to bob']], [[null, '', 'blocked']]]);
+      expect(threads(await comments(null, contentId))).toEqual([[['carol', 'Carol to bob']], [['bob', 'Bob to carol']]]);
       expect(shown(await replies(carol, contentId, fromBob))).toEqual([['carol', 'Carol to bob']]);
       expect(shown(await replies(carol, contentId, fromCarol))).toEqual([[null, '', 'blocked']]);
 

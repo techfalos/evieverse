@@ -37,6 +37,13 @@ export interface CommentRecord {
   likes: number;
   /** How many comments reply to it: to it, not to its replies. */
   replies: number;
+  /**
+   * The replies to it that a list gives with it, in the list's order, each with its own in turn
+   * (see threaded). They can be fewer than `replies` says there are: the rest are asked for as
+   * the replies to this comment. Absent where none came with it: on a comment that has none, on
+   * one the list didn't go below, and wherever a comment isn't read in a list.
+   */
+  thread?: CommentRecord[];
   createdAt: string;
   /** When its author last edited it: changed its text, or what it declares of AI. Null for one that was never edited. */
   editedAt: string | null;

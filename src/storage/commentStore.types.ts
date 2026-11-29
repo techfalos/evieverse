@@ -58,3 +58,18 @@ export interface CommentPageQuery {
   /** The comment whose replies the page is of. Absent: the comments on the post itself. */
   parentId?: string;
 }
+
+/**
+ * How much of what is under a list's comments is read with them (see CommentStore.thread): the
+ * replies to each, the replies to those, and so on down, so many levels and so many comments.
+ */
+export interface CommentThreadQuery {
+  /** The order of the replies to any one comment, which is the order of the list they are read with. */
+  order: 'oldest' | 'newest';
+  /** How many levels down: 1 is the replies to the comments, 2 is those and the replies to them. */
+  levels: number;
+  /** The most replies read of any one comment: its first, or with `newest`, its last. */
+  each: number;
+  /** The most comments read in all. */
+  most: number;
+}

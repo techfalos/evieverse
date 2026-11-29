@@ -158,6 +158,28 @@ export function hideBlocked(records: CommentRecord[], blocked: ReadonlySet<strin
 }
 
 /**
+ * The records of a list as it gives them: the first `listed` of them, which are the list's own
+ * page, each with the replies to it that were read with the page as its `thread`, and each of
+ * those with its own, as far down as they were read (see CommentStore.thread). The records after
+ * the page's are what is under it, the replies to one comment in their order. A record nothing
+ * was read under is given no `thread`. The records are changed in place, and are the caller's.
+ */
+export function threaded(records: CommentRecord[], listed: number): CommentRecord[] {
+  const under = new Map<string, CommentRecord[]>();
+  for (const record of records.slice(listed)) {
+    if (record.parentId === null) continue;
+    const replies = under.get(record.parentId);
+    if (replies) replies.push(record);
+    else under.set(record.parentId, [record]);
+  }
+  for (const record of records) {
+    const replies = under.get(record.commentId);
+    if (replies) record.thread = replies;
+  }
+  return records.slice(0, listed);
+}
+
+/**
  * Removes a comment for good, published or waiting in the moderation queue, and nothing that
  * replies to it. All of it is one commit, and nothing is written to the comment store: the
  * removal is a row of `pending_writes`, with a number among the post's writes, and with it go the

@@ -1,6 +1,6 @@
 export { AdStore } from './adStore.js';
 export { CommentStore, placeholder as commentPlaceholder } from './commentStore.js';
-export type { Comment, CommentMark, CommentMedia, CommentPageQuery } from './commentStore.types.js';
+export type { Comment, CommentMark, CommentMedia, CommentPageQuery, CommentThreadQuery } from './commentStore.types.js';
 export { ContentStore, MEDIA_FILE, stagedKey, type BytesOwner } from './contentStore.js';
 export type { ContentMeta, Origin, Preview, PreviewVideo, StagedBytes, StoredBytes, StoredImage, StoredVideo, UploadLink } from './contentStore.types.js';
 export { FollowStore } from './followStore.js';

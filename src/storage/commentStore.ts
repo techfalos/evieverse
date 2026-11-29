@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Operator } from 'opendal';
 import { mapLimit } from '../util.js';
-import type { Comment, CommentMark, CommentPageQuery } from './commentStore.types.js';
+import type { Comment, CommentMark, CommentPageQuery, CommentThreadQuery } from './commentStore.types.js';
 import type { HotStore, LexRange } from './hotStore.types.js';
 import { createOperator, isNotFound, readObject } from './opendal.js';
 
@@ -154,13 +154,34 @@ const idOf = (m: string) => m.slice(m.indexOf(':') + 1);
 /** The bounds of the members that reply to a comment, or without one, of those on the post itself: ';' is what follows ':'. */
 const under = (parentId: string | undefined): Required<LexRange> => ({ after: `${parentId ?? ''}:`, before: `${parentId ?? ''};` });
 
-/** Whether a member is within the bounds, as HotStore.lexRange reads them: after `after` and before `before`, and a bound left out is no bound. */
-const within = (m: string, { after, before }: LexRange) => (after === undefined || m > after) && (before === undefined || m < before);
+/** Where the first member that `past` holds for is among members that are in order, which it then holds for all after: how many there are, if it holds for none. */
+function firstPast(sorted: string[], past: (m: string) => boolean): number {
+  let from = 0;
+  let to = sorted.length;
+  while (from < to) {
+    const mid = (from + to) >>> 1;
+    if (past(sorted[mid]!)) to = mid;
+    else from = mid + 1;
+  }
+  return from;
+}
+
+/**
+ * Where the members within the bounds are among members that are in order, as HotStore.lexRange
+ * reads the bounds (after `after` and before `before`, and a bound left out is no bound): the
+ * place of the first, and the place after the last. Found without reading them all, as a post's
+ * members are asked for the replies to each comment of a page.
+ */
+function span(sorted: string[], { after, before }: LexRange): [from: number, to: number] {
+  const from = after === undefined ? 0 : firstPast(sorted, (m) => m > after);
+  const to = before === undefined ? sorted.length : firstPast(sorted, (m) => m >= before);
+  return [from, Math.max(from, to)];
+}
 
 /** `range` of members that are in order, as HotStore.lexRange gives it of a set. */
 function rangeOf(sorted: string[], { limit, reverse, ...range }: LexRange & { limit: number; reverse?: boolean }): string[] {
-  const found = sorted.filter((m) => within(m, range));
-  return (reverse ? found.reverse() : found).slice(0, limit);
+  const [from, to] = span(sorted, range);
+  return reverse ? sorted.slice(Math.max(from, to - limit), to).reverse() : sorted.slice(from, Math.min(to, from + limit));
 }
 
 function parse(blob: Buffer): Comment | null {
@@ -578,13 +599,54 @@ export class CommentStore {
     return { comments: loaded.filter((comment): comment is Comment => comment !== null), nextCursor: members.length > limit ? idOf(shown.at(-1)!) : null };
   }
 
+  /**
+   * What is under these comments of the post, which a list gives with them: the replies to each,
+   * then the replies to those, and so on down `levels` levels, placeholders among them. Of any
+   * one comment it reads `each` replies at most, its first or with `newest` its last, and `most`
+   * comments in all. Each comment says which it replies to, and they come a level at a time, the
+   * replies to one comment together and in order.
+   *
+   * A level is read whole before the one below it, so what `most` leaves out is the deepest of
+   * the tree, and of the level it is used up in, the replies to the last of that level's
+   * comments. Each level is one round trip to the index for the replies to all of its comments,
+   * and one for the comments themselves. Once Redis is found not to have the index whole, the
+   * rest is read from the one list that builds it. A member whose comment is gone is taken out
+   * of the index, as `page` takes it.
+   */
+  async thread(postId: string, commentIds: string[], { order, levels, each, most }: CommentThreadQuery): Promise<Comment[]> {
+    const key = commentIndexKey(postId);
+    const found: Comment[] = [];
+    let listed: string[] | undefined;
+    let parents = commentIds;
+    for (let level = 0; level < levels && parents.length > 0 && found.length < most; level++) {
+      const ranges = parents.map((id) => ({ ...under(id), limit: each, reverse: order === 'newest' }));
+      let replies: string[][] | undefined;
+      if (!listed) {
+        const [complete, indexed] = await Promise.all([this.hot.lexHas(key, COMPLETE), Promise.all(ranges.map((range) => this.hot.lexRange(key, range)))]);
+        if (complete) replies = indexed;
+        else listed = await this.rebuild(postId);
+      }
+      const members = (replies ?? ranges.map((range) => rangeOf(listed!, range))).flat().slice(0, most - found.length);
+      const loaded = await this.load(postId, members.map(idOf));
+      const gone = members.filter((_, i) => loaded[i] === null);
+      if (gone.length) await this.hot.lexRem(key, gone).catch(() => {});
+      const read = loaded.filter((comment): comment is Comment => comment !== null);
+      found.push(...read);
+      parents = read.map((comment) => comment.commentId);
+    }
+    return found;
+  }
+
   /** How many of the index's members are within each of the bounds. */
   private async counts(postId: string, ranges: LexRange[]): Promise<number[]> {
     const key = commentIndexKey(postId);
     const [complete, counted] = await Promise.all([this.hot.lexHas(key, COMPLETE), Promise.all(ranges.map((range) => this.hot.lexCount(key, range)))]);
     if (complete) return counted;
     const members = await this.rebuild(postId);
-    return ranges.map((range) => members.reduce((n, m) => (within(m, range) ? n + 1 : n), 0));
+    return ranges.map((range) => {
+      const [from, to] = span(members, range);
+      return to - from;
+    });
   }
 
   /** How many published comments the post has, replies and all, placeholders among them; or with `parentId`, how many reply to that comment. */

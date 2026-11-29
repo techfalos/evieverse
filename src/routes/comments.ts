@@ -4,7 +4,7 @@ import type { Transaction } from 'kysely';
 import { z } from 'zod';
 import { authenticate } from '../auth/apiKey.js';
 import { blockedAmong, blocks, readerOf } from '../blocks.js';
-import { hideBlocked, MAX_COMMENT_CHARS, newCommentId, removeComment, toCommentRecord, toCommentRecords } from '../comments.js';
+import { hideBlocked, MAX_COMMENT_CHARS, newCommentId, removeComment, threaded, toCommentRecord, toCommentRecords } from '../comments.js';
 import type { CommentRecord } from '../comments.types.js';
 import { loadContent, loadPublished, loadReadable, PENDING_REVIEW, PROCESSING, readsHeld, requireMeta, takesComments, videoProcessing } from '../content.js';
 import { updateOnConflict } from '../db/index.js';
@@ -37,6 +37,24 @@ const PageQuery = z.object({
   /** The `nextCursor` of the page before, which is the id of its last comment. */
   cursor: z.string().uuid().optional(),
 });
+/**
+ * How many levels of a post's comments the list of them gives: the comments on the post, the
+ * replies to them, and the replies to those.
+ */
+const LIST_LEVELS = 3;
+/**
+ * How many levels the list of a comment's replies gives under them, which is the rest of the
+ * thread: every level there is, up to as deep as a response is let to nest. A thread deeper than
+ * that goes on in the replies to the comments of its last level.
+ */
+const THREAD_LEVELS = 100;
+/** The most replies a list gives with any one of its comments, at any level under its own page. The rest are a page of that comment's replies. */
+const THREAD_REPLIES = 10;
+/**
+ * The most comments a list gives under its page in all, whatever the tree holds: what one request,
+ * which needs no key, reads at most. The upper levels are given first (see CommentStore.thread).
+ */
+const THREAD_MOST = 500;
 /**
  * A comment's text, without the spaces around it: MAX_COMMENT_CHARS characters at most, and none
  * at least, as a comment that has an image or a video needs no text. The routes refuse an empty one
@@ -86,9 +104,16 @@ const commentNotFound = () => notFound(msg('comment.not_found'));
  * store's: they show a comment, an edit, a like and a deletion once the compactor has run.
  *
  * A post's comments are a tree: the comments on the post itself, and under each the comments that
- * reply to it. It is read a level at a time, each a list of its own with its own pages: the
- * comments on the post, then the replies to whichever of them the reader opens. Each comment says
- * how many replies it has (`replies`), so a reader knows which have any.
+ * reply to it. It is read from the top: a page of the comments on the post gives the first
+ * LIST_LEVELS levels of it, each comment with the replies to it as its `thread`, and each of
+ * those with its own. What is below that is one more request for a thread: the list of a
+ * comment's replies gives them with everything under them. Each comment says how many replies
+ * it has (`replies`), so a reader knows where a list gave fewer than there are, and asks for
+ * the rest as that comment's replies, after the last one it was given.
+ *
+ * Both are held to a size, as the tree is as large as its post's readers made it: a comment
+ * comes with THREAD_REPLIES replies at most, and a response gives THREAD_MOST comments under its
+ * page at most. Only the page itself has pages (`limit`, `cursor`).
  *
  * A post whose publisher didn't turn comments on, or turned them off, has none to read: 404, as for
  * a post that isn't there, though in other words. The comments it had are kept, and are back when
@@ -116,18 +141,28 @@ export function commentReadRoutes(app: FastifyInstance, deps: AppDeps) {
   }
 
   /**
-   * A page of a list, as records, for whoever asks. To a reader who sends their credentials, a
-   * comment by a user they block is a placeholder (`status: "blocked"`, see hideBlocked): it
+   * A page of a list, as records, for whoever asks, each with what was read `under` it as its
+   * `thread` (see threaded). To a reader who sends their credentials, a comment by a user they
+   * block is a placeholder (`status: "blocked"`, see hideBlocked), at whatever level it is: it
    * keeps its place and its replies, and says nothing of the comment. A request with no
    * credentials, or wrong ones, is listed every comment, as before: it costs the database nothing
-   * more. One with them costs the key's lookup, and one more for the blocks among the page's authors.
+   * more. One with them costs the key's lookup, and one more for the blocks among the authors
+   * of the page and of what is under it.
    */
-  async function listed(req: FastifyRequest, page: Comment[]): Promise<CommentRecord[]> {
-    const records = await toCommentRecords(deps, page);
+  async function listed(req: FastifyRequest, page: Comment[], under: Comment[]): Promise<CommentRecord[]> {
+    const records = await toCommentRecords(deps, [...page, ...under]);
     const reader = records.some((record) => record.author !== null) ? await readerOf(db, req) : null;
-    if (!reader) return records;
-    return hideBlocked(records, await blockedAmong(db, reader.id, records.flatMap((record) => (record.author ? [record.author.userId] : []))));
+    if (!reader) return threaded(records, page.length);
+    return threaded(hideBlocked(records, await blockedAmong(db, reader.id, records.flatMap((record) => (record.author ? [record.author.userId] : [])))), page.length);
   }
+
+  /** What a list gives under its page, `levels` levels down, in the list's order (see CommentStore.thread). */
+  const underPage = (contentId: string, page: Comment[], order: 'oldest' | 'newest', levels: number) =>
+    comments.thread(
+      contentId,
+      page.map((comment) => comment.commentId),
+      { order, levels, each: THREAD_REPLIES, most: THREAD_MOST },
+    );
 
   /**
    * One comment of the post, for whoever may read it, and whether it waits in the moderation
@@ -166,8 +201,12 @@ export function commentReadRoutes(app: FastifyInstance, deps: AppDeps) {
 
   /**
    * The comments on a post itself, a page at a time, oldest first unless `order=newest`, with how
-   * many comments the post has in all, replies included. A comment that waits in the moderation
-   * queue is in neither, unless it was published before: an edit that is held leaves a placeholder
+   * many comments the post has in all, replies included. Each comes with the replies to it, and
+   * those with the replies to them (`thread`): LIST_LEVELS levels in all, every one in the page's
+   * order, and held to the sizes above. What is below them is read as the replies to a comment.
+   *
+   * A comment that waits in the moderation queue is in neither the list nor the count, unless it
+   * was published before: an edit that is held leaves a placeholder
    * in its place, as deleting a comment that has replies does (see comments.ts). A placeholder is
    * listed, and counted, as the comment it stands for, and so is the one a reader gets for a
    * comment by a user they block (see `listed`). Limited by address (see `listLimit`).
@@ -176,14 +215,20 @@ export function commentReadRoutes(app: FastifyInstance, deps: AppDeps) {
     const { contentId } = Params.parse(req.params);
     const query = PageQuery.parse(req.query);
     await commented(req, contentId);
-    const [page, count] = await Promise.all([comments.page(contentId, query), comments.count(contentId)]);
-    return { contentId, count, comments: await listed(req, page.comments), nextCursor: page.nextCursor };
+    const page = await comments.page(contentId, query);
+    const [under, count] = await Promise.all([underPage(contentId, page.comments, query.order, LIST_LEVELS - 1), comments.count(contentId)]);
+    return { contentId, count, comments: await listed(req, page.comments, under), nextCursor: page.nextCursor };
   });
 
   /**
    * The replies to a comment, a page at a time, as the comments on a post are read, with how many
-   * replies the comment has: to it, not to its replies, each of which is asked for its own. The
-   * replies to a comment that was deleted, or that an edit took back to the moderation queue, are
+   * replies the comment has: to it, not to its replies. Each comes with the rest of its thread
+   * (`thread`): the replies to it, the replies to those, and so on down to the last, in the
+   * page's order and held to the sizes above. So what a post's list left out under a comment is
+   * one request, unless the thread is larger than those sizes: it then goes on in the replies to
+   * the comments that came with fewer replies than they have.
+   *
+   * The replies to a comment that was deleted, or that an edit took back to the moderation queue, are
    * read as any others are. 404 for a comment that isn't there, or was never published. Limited
    * by address, apart from the comments on the post itself (see `listLimit`).
    */
@@ -192,8 +237,9 @@ export function commentReadRoutes(app: FastifyInstance, deps: AppDeps) {
     const query = PageQuery.parse(req.query);
     await commented(req, contentId);
     if (!(await comments.find(contentId, commentId))) throw commentNotFound();
-    const [page, count] = await Promise.all([comments.page(contentId, { ...query, parentId: commentId }), comments.count(contentId, commentId)]);
-    return { contentId, commentId, count, comments: await listed(req, page.comments), nextCursor: page.nextCursor };
+    const page = await comments.page(contentId, { ...query, parentId: commentId });
+    const [under, count] = await Promise.all([underPage(contentId, page.comments, query.order, THREAD_LEVELS), comments.count(contentId, commentId)]);
+    return { contentId, commentId, count, comments: await listed(req, page.comments, under), nextCursor: page.nextCursor };
   });
 
   /**

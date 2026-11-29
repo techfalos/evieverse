@@ -50,8 +50,8 @@ Every Evieverse instance serves the same HTTP API.
 | [`POST /dislike`](#post-dislike) | Any user, on an instance that has dislikes on | Dislikes a post. |
 | [`DELETE /dislike`](#delete-dislike) | Any user | Takes back the user's dislike of a post. |
 | [`POST /report`](#post-report) | Any user | Reports a post, or a comment on one, to the server's moderators. |
-| [`GET /content/:contentId/comments`](#reading-comments) | Anyone | The comments on a post, a page at a time. |
-| [`GET /content/:contentId/comments/:commentId/replies`](#reading-comments) | Anyone | The replies to a comment, a page at a time. |
+| [`GET /content/:contentId/comments`](#reading-comments) | Anyone | The comments on a post, a page at a time, each with the replies to it and the replies to those. |
+| [`GET /content/:contentId/comments/:commentId/replies`](#reading-comments) | Anyone | The replies to a comment, a page at a time, each with the rest of its thread. |
 | [`GET /content/:contentId/comments/:commentId`](#reading-comments) | Anyone | One comment. |
 | [`GET /content/:contentId/comments/:commentId/raw`](#reading-comments) | Anyone | The bytes of a comment's image or video. |
 | [`POST /content/:contentId/comments`](#post-contentcontentidcomments) | Any user | Comments on a post that takes comments, or replies to a comment on it. |
@@ -1274,7 +1274,7 @@ It returns `{ contentId, commentId, reportedAt, alreadyReported }`, and everythi
 A post takes comments if its publisher turned them on: the `comments` field of [`POST /store`](#post-store), which is off unless they say, and which they can change with an update. `GET /content/:contentId` and every feed record say whether a post takes them, as `comments`. A feed record also says how many it has, as [`commentCount`](#get-feed); `GET /content/:contentId` doesn't.
 
 - A comment is a text of up to 2,000 characters, an image or a video, or a text with one of the two. Its text can be formatted, as a post's can ([TEXT_EDITORS.md](TEXT_EDITORS.md)).
-- A comment is on the post itself, or replies to another comment on it, at any depth. So a post's comments are a tree, which is read a level at a time: the comments on the post, then the replies to whichever of them a reader opens.
+- A comment is on the post itself, or replies to another comment on it, at any depth. So a post's comments are a tree, which is [read](#reading-comments) from the top: the comments on the post come with its first three levels, and the rest of a thread is one more request, for the replies to a comment.
 - A comment's author can [edit](#patch-contentcontentidcommentscommentid) its text, and any user can [like](#post-like) a comment, once, and [take the like back](#delete-like).
 - A comment's author declares whether it was created with AI (`aiGenerated`), as a post's publisher does of a post: `false` unless they say so, and theirs to change with an edit. Every comment's record says it.
 - Anyone who can read the post can read its comments, with no key. Any user can comment.
@@ -1308,6 +1308,7 @@ A comment is:
 | `processing` | `true` on a comment whose video is still being [processed](#post-contentcontentidcomments). Not there otherwise. |
 | `likes` | How many users liked it. |
 | `replies` | How many comments reply to it: to it, not to its replies. |
+| `thread` | In the two lists, the replies it came with: comments like this one, in the list's order, each with a `thread` of its own where it came with replies. They can be fewer than `replies` says there are ([below](#what-comes-with-a-comment)). Not there on a comment that came with none, nor in any other response. |
 | `createdAt` | When it was sent. An edit doesn't change it. |
 | `editedAt` | When its author last edited it (changed its text, or its `aiGenerated`), or `null` if they never did. |
 | `status` | Not there on a published comment. `"pending_review"` on one that waits in the moderation queue, and on a placeholder `"deleted"`, `"pending_review"` or `"blocked"` (below). |
@@ -1318,18 +1319,18 @@ A comment that something replies to can't just go, or its replies would be under
 - Deleting a comment that has replies, whoever deletes it: `status: "deleted"`.
 - An edit that's held, which takes a published comment back to the moderation queue until it's decided on: `status: "pending_review"`.
 
-A placeholder is returned as a comment is, in the lists and by its id, where the comment was: the same record with `author: null`, `text: ""`, `aiGenerated: false`, `media: null`, `likes: 0` and `editedAt: null`, with the comment's `replies`, and with the `status`. A client shows it as a gap with the replies under it. It isn't a comment: replying to it, liking it, reporting it, editing it or deleting it gets `404`, as for a comment that isn't there. The replies under it are read, liked and replied to as before.
+A placeholder is returned as a comment is, in the lists and by its id, where the comment was: the same record with `author: null`, `text: ""`, `aiGenerated: false`, `media: null`, `likes: 0` and `editedAt: null`, with the comment's `replies`, in a list the `thread` under it, and with the `status`. A client shows it as a gap with the replies under it. It isn't a comment: replying to it, liking it, reporting it, editing it or deleting it gets `404`, as for a comment that isn't there. The replies under it are read, liked and replied to as before.
 
 A deleted comment that nothing replies to leaves no placeholder, and the placeholder of a deleted comment goes once the last reply to it is deleted.
 
-**`status: "blocked"` is a placeholder of another sort.** The comment is there, and published: the two lists give it so to a reader who [blocks](#blocks) its author, and to nobody else. It has the same shape (`author: null`, `text: ""`, `aiGenerated: false`, `media: null`, `likes: 0`, `editedAt: null`, no `mentions`), and keeps the comment's place and its `replies`, so the replies under it are read as before. Only a request that sends the reader's own credentials in the headers gets it: without them the lists give the comment as it is, and so does reading it by its id, with credentials or without. It's counted as the comment it stands for.
+**`status: "blocked"` is a placeholder of another sort.** The comment is there, and published: the two lists give it so to a reader who [blocks](#blocks) its author, and to nobody else. It has the same shape (`author: null`, `text: ""`, `aiGenerated: false`, `media: null`, `likes: 0`, `editedAt: null`, no `mentions`), and keeps the comment's place, its `replies` and its `thread`, so the replies under it are read as before. It's given at whatever level the comment is: a reply by that author in another comment's `thread` is one too. Only a request that sends the reader's own credentials in the headers gets it: without them the lists give the comment as it is, and so does reading it by its id, with credentials or without. It's counted as the comment it stands for.
 
 ### Reading comments
 
-`GET /content/:contentId/comments` returns a page of the comments on the post itself, and how many comments the post has in all:
+`GET /content/:contentId/comments` returns a page of the comments on the post itself, with the first three levels of the tree, and how many comments the post has in all. Each comment comes with the replies to it, as its `thread`, and each of those with the replies to it. A comment of the third level comes with none: its `replies` says how many it has.
 
 ```json
-{ "contentId": "...", "count": 3, "nextCursor": null, "comments": [
+{ "contentId": "...", "count": 7, "nextCursor": null, "comments": [
   { "commentId": "0199c2f4-7b1e-7000-9c5d-2f6a1c3b4d5e", "contentId": "...", "parentId": null,
     "author": { "userId": "...", "username": "bob" },
     "text": "First!", "aiGenerated": false, "media": null, "likes": 0, "replies": 0,
@@ -1337,20 +1338,64 @@ A deleted comment that nothing replies to leaves no placeholder, and the placeho
   { "commentId": "0199c2f5-0a3c-7000-8e21-77d0b4a9c613", "contentId": "...", "parentId": null,
     "author": { "userId": "...", "username": "carol" },
     "text": "Lovely light.", "aiGenerated": false, "media": null, "likes": 3, "replies": 1,
-    "createdAt": "2026-11-10T14:03:10.000Z", "editedAt": "2026-11-10T14:05:42.000Z" }
+    "createdAt": "2026-11-10T14:03:10.000Z", "editedAt": "2026-11-10T14:05:42.000Z",
+    "thread": [
+      { "commentId": "0199c2f6-2d41-7000-a3f0-5b9e8c7d6a10", "contentId": "...", "parentId": "0199c2f5-0a3c-7000-8e21-77d0b4a9c613",
+        "author": { "userId": "...", "username": "dave" },
+        "text": "Where is this?", "aiGenerated": false, "media": null, "likes": 0, "replies": 1,
+        "createdAt": "2026-11-10T14:04:30.000Z", "editedAt": null,
+        "thread": [
+          { "commentId": "0199c2f7-91c8-7000-b6d2-0e4f3a2b1c99", "contentId": "...", "parentId": "0199c2f6-2d41-7000-a3f0-5b9e8c7d6a10",
+            "author": { "userId": "...", "username": "carol" },
+            "text": "The north pier.", "aiGenerated": false, "media": null, "likes": 1, "replies": 2,
+            "createdAt": "2026-11-10T14:06:05.000Z", "editedAt": null }
+        ] }
+    ] }
 ] }
 ```
 
-`GET /content/:contentId/comments/:commentId/replies` returns a page of the replies to one comment, in the same form with the comment's `commentId` beside `contentId`. A client asks for it when a comment's `replies` says it has some, and again for any reply that has replies of its own. It works for a placeholder too, and is `404` for a comment that isn't there or was never published.
+`GET /content/:contentId/comments/:commentId/replies` returns a page of the replies to one comment, in the same form with the comment's `commentId` beside `contentId`, and with the rest of the thread: each reply comes with everything under it, level after level down to the last, as its `thread`. So what a post's list left out under a comment is one more request. Here, the replies to the comment of the third level above:
+
+```json
+{ "contentId": "...", "commentId": "0199c2f7-91c8-7000-b6d2-0e4f3a2b1c99", "count": 2, "nextCursor": null, "comments": [
+  { "commentId": "0199c2f8-4a07-7000-9d15-6c2b7e8f0a31", "contentId": "...", "parentId": "0199c2f7-91c8-7000-b6d2-0e4f3a2b1c99",
+    "author": { "userId": "...", "username": "dave" },
+    "text": "Thanks!", "aiGenerated": false, "media": null, "likes": 0, "replies": 1,
+    "createdAt": "2026-11-10T14:07:12.000Z", "editedAt": null,
+    "thread": [
+      { "commentId": "0199c2f9-c3e2-7000-8f44-1a9d5b6c7e02", "contentId": "...", "parentId": "0199c2f8-4a07-7000-9d15-6c2b7e8f0a31",
+        "author": { "userId": "...", "username": "carol" },
+        "text": "Go at sunrise.", "aiGenerated": false, "media": null, "likes": 0, "replies": 0,
+        "createdAt": "2026-11-10T14:08:40.000Z", "editedAt": null }
+    ] },
+  { "commentId": "0199c2fa-0b56-7000-a7c9-3e8f1d2a4b65", "contentId": "...", "parentId": "0199c2f7-91c8-7000-b6d2-0e4f3a2b1c99",
+    "author": { "userId": "...", "username": "bob" },
+    "text": "Going next week.", "aiGenerated": false, "media": null, "likes": 0, "replies": 0,
+    "createdAt": "2026-11-10T14:09:55.000Z", "editedAt": null }
+] }
+```
+
+It works for a placeholder too, and is `404` for a comment that isn't there or was never published.
 
 Both take:
-- `order`: `oldest` (the default) returns the comments in the order they were sent, and `newest` the other way round.
-- `limit`: the most comments in the page, 50 by default and at most 100.
+- `order`: `oldest` (the default) returns the comments in the order they were sent, and `newest` the other way round. It's the order of every level: of the page, and of the replies each comment comes with.
+- `limit`: the most comments in the page, 50 by default and at most 100. It counts the comments the list is of, not the ones in their `thread`.
 - `cursor`: the previous page's `nextCursor`, which is the `commentId` of the last comment on that page. The next page starts just after it, so pages never repeat a comment or skip one, whatever is added or deleted meanwhile. A cursor doesn't expire.
 
+Only the comments a list is of have pages. What is in a `thread` has none: it comes whole, as far as the sizes below.
+
+<a id="what-comes-with-a-comment"></a>**What comes with a comment** is held to a size, since a post's comments can be any number, any depth:
+- A comment comes with at most 10 of its replies: its first, or with `order=newest` its last.
+- A response holds at most 500 comments under its page in all. The upper levels come first: every comment of the page gets its replies before any of those gets its own, and within a level, the comments that come first get theirs first.
+- The list of a comment's replies goes at most 100 levels below its page.
+
+None of these can be set by a request, nor by the instance.
+
+So a comment can come with fewer replies than it has, and **one rule finds the rest**: where a comment's `replies` is more than the number of comments in its `thread` (none, if it has no `thread`), the others are a page of its replies. Ask for `GET /content/:contentId/comments/:commentId/replies` with the same `order`, and with `cursor` set to the `commentId` of the last reply it came with, or without `cursor` if it came with none. That covers a comment of the third level of a post's list, a comment with more than 10 replies, and whatever the 500 left out.
+
 What they count and list:
-- A post's `count` is every published comment on it, replies included, not just the ones on the page or at that level. A reply list's `count` is the replies to that comment alone, not the replies to those. Both count [placeholders](#placeholders), which a feed record's [`commentCount`](#get-feed) leaves out.
-- A placeholder is listed, and counted, as the comment it stands for.
+- A post's `count` is every published comment on it, replies included, not just the ones in the response. A reply list's `count` is the replies to that comment alone, not the replies to those. Both count [placeholders](#placeholders), which a feed record's [`commentCount`](#get-feed) leaves out.
+- A placeholder is listed, and counted, as the comment it stands for, at whatever level it is, with its `thread` under it.
 - A comment that waits in the moderation queue is in neither a list nor a count, unless it was published before: then its placeholder is.
 - The lists and the counts show what the compactor has written. A new comment, an edit, a like or its taking back, a deletion and a moderator's decision are in the lists, in `count` and `replies`, and in a listed record's `likes`, after the [compactor](APP.md#8-the-compactor)'s next run: `COMPACT_INTERVAL_SECONDS` later at most (5 by default), plus the time the run takes. Until then they show the comments as they were. A client that wants a new comment in the list at once puts the record the request returned there itself.
 
@@ -1364,7 +1409,10 @@ One address can ask for 120 pages a minute of each of the two lists (`COMMENTS_L
 
 ```bash
 curl "localhost:3000/content/$CONTENT_ID/comments?order=newest&limit=20"
+# The rest of a thread: everything under a comment.
 curl "localhost:3000/content/$CONTENT_ID/comments/$COMMENT_ID/replies"
+# The replies a comment didn't come with: the ones after the last it did.
+curl "localhost:3000/content/$CONTENT_ID/comments/$COMMENT_ID/replies?cursor=$LAST_REPLY_ID"
 ```
 
 ### `POST /content/:contentId/comments`

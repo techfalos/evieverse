@@ -408,7 +408,7 @@ for (const target of TARGETS) {
       expect(await list(kept)).toMatchObject({ count: 1, comments: [staying] });
     });
 
-    it('takes replies to a comment, and replies to those, and reads them a level at a time', async () => {
+    it("takes replies to a comment, and replies to those, and reads three levels with a post's comments and the rest of a thread with a comment's replies", async () => {
       ctx = await createTestContext(target);
       const alice = await ctx.register('alice');
       const bob = await ctx.register('bob');
@@ -419,6 +419,8 @@ for (const target of TARGETS) {
       const elsewhere = ok(await comment(bob, other, 'Elsewhere')).commentId;
       type Sent = { commentId: string; text: string };
       const having = (c: Sent, count: number) => ({ ...c, replies: count });
+      /** A comment as a list gives it with the replies to it. */
+      const over = (c: Sent, thread: object[]) => ({ ...c, replies: thread.length, thread });
       const idsOf = (page: { comments: Sent[] }) => page.comments.map((c) => c.commentId);
 
       const top: Sent = ok(await comment(bob, contentId, 'What do you think?'));
@@ -456,21 +458,25 @@ for (const target of TARGETS) {
       expect(refusal(await reply(carol, contentId, elsewhere, 'Hello'))).toEqual([404, NO_COMMENT]);
       expect((await reply(carol, contentId, 'x', 'Hello')).statusCode).toBe(400);
 
-      // A post's comments are the ones on the post itself, each with how many reply to it; the post counts them all.
-      const whole = { contentId, count: 8, comments: [having(top, 3), second], nextCursor: null };
+      // A post's comments are the ones on the post itself, each with the replies to it, and those with theirs: three levels,
+      // and of the third only how many reply to each. The post counts them all, and its pages are of the comments on it.
+      const whole = { contentId, count: 8, comments: [over(top, [over(r1, [having(r1a, 1), r1b]), r2, r3]), second], nextCursor: null };
       expect(await list(contentId)).toEqual(whole);
-      expect(idsOf(await list(contentId, '?order=newest'))).toEqual([second.commentId, top.commentId]);
+      // Every level in the order asked for.
+      expect((await list(contentId, '?order=newest')).comments).toEqual([second, over(top, [r3, r2, over(r1, [r1b, having(r1a, 1)])])]);
       const firstPage = await list(contentId, '?limit=1');
-      expect(firstPage).toEqual({ contentId, count: 8, comments: [having(top, 3)], nextCursor: top.commentId });
-      expect(await list(contentId, `?limit=1&cursor=${firstPage.nextCursor}`)).toMatchObject({ comments: [second], nextCursor: null });
+      expect(firstPage).toEqual({ contentId, count: 8, comments: [whole.comments[0]], nextCursor: top.commentId });
+      expect(await list(contentId, `?limit=1&cursor=${firstPage.nextCursor}`)).toEqual({ contentId, count: 8, comments: [second], nextCursor: null });
+      // A comment read by its id comes alone.
       expect(ok(await one(null, contentId, top.commentId), 200)).toEqual(having(top, 3));
       expect(ok(await one(null, contentId, r1.commentId), 200)).toEqual(having(r1, 2));
 
-      // The replies to a comment are a list of their own, read as a post's comments are.
-      const under = { contentId, commentId: top.commentId, count: 3, comments: [having(r1, 2), r2, r3], nextCursor: null };
+      // The replies to a comment are a list of their own, paged as a post's comments are, each with the rest of its thread: every level under it.
+      const under = { contentId, commentId: top.commentId, count: 3, comments: [over(r1, [over(r1a, [r1a1]), r1b]), r2, r3], nextCursor: null };
       expect(await replies(contentId, top.commentId)).toEqual(under);
-      expect(await replies(contentId, r1.commentId)).toEqual({ contentId, commentId: r1.commentId, count: 2, comments: [having(r1a, 1), r1b], nextCursor: null });
-      expect(await replies(contentId, r1a.commentId)).toMatchObject({ count: 1, comments: [r1a1] });
+      expect(await replies(contentId, r1.commentId)).toEqual({ contentId, commentId: r1.commentId, count: 2, comments: [over(r1a, [r1a1]), r1b], nextCursor: null });
+      // What the post's list left out, under a comment of its third level, is that comment's replies.
+      expect(await replies(contentId, r1a.commentId)).toEqual({ contentId, commentId: r1a.commentId, count: 1, comments: [r1a1], nextCursor: null });
       expect(await replies(contentId, r1a1.commentId)).toEqual({ contentId, commentId: r1a1.commentId, count: 0, comments: [], nextCursor: null });
       const page1 = await replies(contentId, top.commentId, '?limit=2');
       expect([idsOf(page1), page1.count, page1.nextCursor]).toEqual([[r1.commentId, r2.commentId], 3, r2.commentId]);
@@ -498,6 +504,11 @@ for (const target of TARGETS) {
       expect(await ctx.hot.lexHas(index, `${top.commentId}:${r1.commentId}`)).toBe(true);
       expect(await list(contentId)).toEqual(whole);
       expect(await replies(contentId, top.commentId)).toEqual(under);
+      // And so does each of the two lists, where it is the first to ask: every level is read from the one list of the store.
+      await ctx.hot.del([index, ...all.map((c) => commentKey(c.commentId))]);
+      expect(await list(contentId)).toEqual(whole);
+      await ctx.hot.del([index, ...all.map((c) => commentKey(c.commentId))]);
+      expect(await replies(contentId, top.commentId)).toEqual(under);
       // The index is gone, and a new reply begins another: it isn't taken for the whole of them.
       await ctx.hot.del([index]);
       ctx.clock.now += 1000;
@@ -505,6 +516,60 @@ for (const target of TARGETS) {
       expect(await ctx.hot.lexRange(index, { limit: 10 })).toEqual([`${top.commentId}:${r4.commentId}`]);
       expect(await replies(contentId, top.commentId)).toMatchObject({ count: 4, comments: [having(r1, 2), r2, r3, r4] });
       expect((await list(contentId)).count).toBe(9);
+    });
+
+    it('gives ten replies with a comment at most, the rest as a page of its replies, and a thread to its last level', async () => {
+      ctx = await createTestContext(target, { comments: { perMinute: 0 } });
+      const alice = await ctx.register('alice');
+      const bob = await ctx.register('bob');
+      const contentId = await post(alice, 'Talk to me #news', { comments: true });
+      type Sent = { commentId: string; parentId: string | null; text: string; replies: number; thread?: Sent[] };
+      const idsOf = (comments: Sent[] = []) => comments.map((c) => c.commentId);
+      const top: Sent = ok(await comment(bob, contentId, 'Top'));
+      const sent: Sent[] = [];
+      for (let n = 0; n < 12; n++) sent.push(ok(await reply(n % 2 ? alice : bob, contentId, top.commentId, `Reply ${n}`)));
+      const ids = idsOf(sent);
+      // A thread that goes four levels further down, under the last of them.
+      const deep: Sent[] = [];
+      for (let n = 0; n < 4; n++) deep.push(ok(await reply(alice, contentId, (deep.at(-1) ?? sent[11]!).commentId, `Deeper ${n}`)));
+
+      // The comment says how many reply to it, and comes with the first ten: the others are the page of its replies after the last of those.
+      const [listed]: Sent[] = (await list(contentId)).comments;
+      expect([listed!.replies, idsOf(listed!.thread)]).toEqual([12, ids.slice(0, 10)]);
+      const rest = await replies(contentId, top.commentId, `?cursor=${listed!.thread!.at(-1)!.commentId}`);
+      expect([idsOf(rest.comments), rest.count, rest.nextCursor]).toEqual([ids.slice(10), 12, null]);
+      // From the other end: the last ten, and the first two after them.
+      const [newest]: Sent[] = (await list(contentId, '?order=newest')).comments;
+      expect(idsOf(newest!.thread)).toEqual(ids.slice(2).reverse());
+      expect(idsOf((await replies(contentId, top.commentId, `?order=newest&cursor=${newest!.thread!.at(-1)!.commentId}`)).comments)).toEqual([ids[1], ids[0]]);
+
+      // The post's list stops at its third level, where a comment says only that something replies to it.
+      const third = newest!.thread![0]!.thread!;
+      expect(third).toEqual([{ ...deep[0], replies: 1 }]);
+      // The rest of that thread is one more request: the replies to the comment, with every level under them.
+      const thread = await replies(contentId, deep[0]!.commentId);
+      expect(thread).toEqual({ contentId, commentId: deep[0]!.commentId, count: 1, comments: [{ ...deep[1], replies: 1, thread: [{ ...deep[2], replies: 1, thread: [deep[3]] }] }], nextCursor: null });
+      // And so are the replies to a comment further up, which a page of them gives ten of, each with all of its own.
+      const under = await replies(contentId, top.commentId, '?order=newest&limit=1');
+      expect(under.nextCursor).toBe(ids[11]);
+      expect(under.comments).toEqual([{ ...sent[11], replies: 1, thread: [{ ...deep[0], replies: 1, thread: thread.comments }] }]);
+
+      // What is read under a page is held to a number of levels, of replies to one comment, and of comments in all:
+      // a level is read before the one below it, and the replies to one comment before those to the next.
+      const read = async (levels: number, each: number, most: number, order: 'oldest' | 'newest' = 'oldest') =>
+        (await ctx.comments.thread(contentId, [top.commentId], { order, levels, each, most })).map((c) => c.commentId);
+      expect(await read(0, 10, 100)).toEqual([]);
+      expect(await read(1, 3, 100)).toEqual(ids.slice(0, 3));
+      expect(await read(1, 100, 100)).toEqual(ids);
+      expect(await read(2, 100, 100)).toEqual([...ids, deep[0]!.commentId]);
+      expect(await read(100, 100, 100)).toEqual([...ids, ...idsOf(deep)]);
+      expect(await read(100, 2, 100, 'newest')).toEqual([ids[11], ids[10], ...idsOf(deep)]);
+      expect(await read(100, 100, 14)).toEqual([...ids, ...idsOf(deep.slice(0, 2))]);
+      expect(await read(100, 100, 5)).toEqual(ids.slice(0, 5));
+      // The same from the store, where Redis has no index of the post.
+      await ctx.hot.del([commentIndexKey(contentId)]);
+      expect(await read(100, 2, 4, 'newest')).toEqual([ids[11], ids[10], ...idsOf(deep.slice(0, 2))]);
+      expect(await ctx.hot.lexHas(commentIndexKey(contentId), '~')).toBe(true);
     });
 
     it('deletes a comment alone: the replies to it stay, under what is left in its place, until none is left', async () => {
@@ -549,7 +614,10 @@ for (const target of TARGETS) {
       expect(ok(await one(carol, contentId, r1.commentId), 200)).toEqual(gone);
       expect(await replies(contentId, r1.commentId)).toMatchObject({ count: 2, comments: [{ ...r1a, likes: 1, replies: 1 }, r1b] });
       expect(await replies(contentId, r1a.commentId)).toMatchObject({ count: 1, comments: [{ ...r1a1, likes: 1 }] });
-      expect(await replies(contentId, top.commentId)).toEqual({ contentId, commentId: top.commentId, count: 2, comments: [gone, r2], nextCursor: null });
+      // In a list, what is left of it has its thread under it, as the comment had.
+      const goneOver = { ...gone, thread: [{ ...r1a, likes: 1, replies: 1, thread: [{ ...r1a1, likes: 1 }] }, r1b] };
+      const otherOver = { ...other, replies: 1, thread: [otherReply] };
+      expect(await replies(contentId, top.commentId)).toEqual({ contentId, commentId: top.commentId, count: 2, comments: [goneOver, r2], nextCursor: null });
       expect(await list(contentId)).toMatchObject({ count: 8, comments: [{ commentId: top.commentId, replies: 2 }, { commentId: other.commentId, replies: 1 }] });
       // The store keeps its place, and nothing of what it was; its likes and the reports of it went with it, and no reply's did.
       expect(await stored(contentId)).toEqual(files(all));
@@ -571,13 +639,15 @@ for (const target of TARGETS) {
 
       // Redis without any of it reads the same from the store: one list finds the tree, with what is left of the comment in it.
       await ctx.hot.del([commentIndexKey(contentId), ...all.map((c) => commentKey(c.commentId))]);
-      expect(await replies(contentId, top.commentId)).toEqual({ contentId, commentId: top.commentId, count: 2, comments: [gone, r2], nextCursor: null });
+      expect(await replies(contentId, top.commentId)).toEqual({ contentId, commentId: top.commentId, count: 2, comments: [goneOver, r2], nextCursor: null });
       expect((await list(contentId)).count).toBe(8);
 
       // The post's publisher deletes a comment on it, which has replies too: its author is told, of the comment.
       ok(await remove(alice, contentId, top.commentId), 200);
       expect(await inbox(bob)).toEqual([['comment_deleted', 'Top']]);
-      expect(await list(contentId)).toEqual({ contentId, count: 8, comments: [left(top, 2), { ...other, replies: 1 }], nextCursor: null });
+      // Three levels of the post's list are what is left of the comment, what is left of its reply, and the replies to that.
+      const topOver = { ...left(top, 2), thread: [{ ...gone, thread: [{ ...r1a, likes: 1, replies: 1 }, r1b] }, r2] };
+      expect(await list(contentId)).toEqual({ contentId, count: 8, comments: [topOver, otherOver], nextCursor: null });
       expect(await replies(contentId, top.commentId)).toMatchObject({ count: 2, comments: [gone, r2] });
 
       // A comment nothing replies to leaves nothing: the comment it replied to has one reply fewer.
@@ -601,11 +671,11 @@ for (const target of TARGETS) {
       // And so on up: the last reply to what is left of a comment takes that with it.
       ok(await remove(bob, contentId, r2.commentId), 200);
       expect(refusal(await one(null, contentId, top.commentId))).toEqual([404, NO_COMMENT]);
-      expect(await list(contentId)).toEqual({ contentId, count: 2, comments: [{ ...other, replies: 1 }], nextCursor: null });
+      expect(await list(contentId)).toEqual({ contentId, count: 2, comments: [otherOver], nextCursor: null });
       expect(await stored(contentId)).toEqual(files([other, otherReply]));
       // Nothing an index is built from brings any of them back.
       await ctx.hot.del([commentIndexKey(contentId)]);
-      expect(await list(contentId)).toEqual({ contentId, count: 2, comments: [{ ...other, replies: 1 }], nextCursor: null });
+      expect(await list(contentId)).toEqual({ contentId, count: 2, comments: [otherOver], nextCursor: null });
       expect(await replies(contentId, other.commentId)).toMatchObject({ count: 1, comments: [otherReply] });
 
       // A comment that is there stays when its last reply goes.
@@ -651,7 +721,7 @@ for (const target of TARGETS) {
       expect(edited).toEqual({ ...sent, text: 'First!', likes: 1, replies: 1, editedAt: now() });
       expect(edited.createdAt).not.toBe(edited.editedAt);
       expect(ok(await one(null, contentId, commentId), 200)).toEqual(edited);
-      expect(await list(contentId)).toEqual({ contentId, count: 2, comments: [edited], nextCursor: null });
+      expect(await list(contentId)).toEqual({ contentId, count: 2, comments: [{ ...edited, thread: [answer] }], nextCursor: null });
       expect((await replies(contentId, commentId)).comments).toEqual([answer]);
 
       // The text it has changes nothing, and isn't an edit.
@@ -665,7 +735,7 @@ for (const target of TARGETS) {
       const again = ok(await edit(bob, contentId, commentId, 'First.'), 200);
       expect(again).toEqual({ ...edited, text: 'First.', editedAt: now() });
       await ctx.hot.del([commentIndexKey(contentId), commentKey(commentId)]);
-      expect(await list(contentId)).toEqual({ contentId, count: 2, comments: [again], nextCursor: null });
+      expect(await list(contentId)).toEqual({ contentId, count: 2, comments: [{ ...again, thread: [answer] }], nextCursor: null });
 
       // A reply is edited as a comment is, and is still a reply to what it replied to.
       ctx.clock.now += 1000;
@@ -692,7 +762,7 @@ for (const target of TARGETS) {
       expect(refusal(await edit(bob, contentId, commentId, 'Back'))).toEqual([404, NO_COMMENT]);
       expect(await stored(contentId)).toEqual([`${commentId}.json`, `${answer.commentId}.json`, `${commentId}.${answer.commentId}.reply`].sort());
       for (let i = 0; i < 2; i++) {
-        expect(await list(contentId)).toEqual({ contentId, count: 2, comments: [gone], nextCursor: null });
+        expect(await list(contentId)).toEqual({ contentId, count: 2, comments: [{ ...gone, thread: [editedAnswer] }], nextCursor: null });
         expect((await replies(contentId, commentId)).comments).toEqual([editedAnswer]);
         // Nor does Redis without it find anything else in the store.
         await ctx.hot.del([commentIndexKey(contentId), commentKey(commentId)]);
@@ -871,7 +941,7 @@ for (const target of TARGETS) {
       ctx.clock.now += 1000;
       const plain = ok(await comment(bob, contentId, 'Only words'));
       expect(plain.media).toBeNull();
-      const withReply = { ...pictured, replies: 1 };
+      const withReply = { ...pictured, replies: 1, thread: [clip] };
       expect(await list(contentId)).toEqual({ contentId, count: 5, comments: [withReply, wordless, uploaded, plain], nextCursor: null });
       expect((await replies(contentId, commentId)).comments).toEqual([clip]);
       expect(ok(await one(null, contentId, wordless.commentId), 200)).toEqual(wordless);

@@ -483,7 +483,7 @@ for (const target of TARGETS) {
       expect(held).toEqual({ ...top, text: 'Buy spam', likes: 1, replies: 1, editedAt: now(), status: 'pending_review' });
       expect(await rows()).toEqual([{ comment_id: commentId, trust_score: 0, created_at: queuedAt }]);
       const place = { ...top, author: null, text: '', replies: 1, status: 'pending_review' };
-      expect(await listed()).toEqual({ contentId, count: 2, comments: [place], nextCursor: null });
+      expect(await listed()).toEqual({ contentId, count: 2, comments: [{ ...place, thread: [answer] }], nextCursor: null });
       expect(await ctx.comments.get(contentId, commentId)).toBeNull();
       expect(await ctx.comments.getHeld(contentId, commentId)).toMatchObject({ commentId, text: 'Buy spam' });
       for (const u of [null, alice, carol]) expect(ok(await one(u, commentId), 200)).toEqual(place);
@@ -492,7 +492,7 @@ for (const target of TARGETS) {
       for (const u of [bob, mod, root]) expect(ok(await one(u, commentId), 200)).toEqual(held);
       // Redis without any of it reads the same from the store.
       await ctx.hot.del([commentIndexKey(contentId), commentKey(commentId)]);
-      expect(await listed()).toEqual({ contentId, count: 2, comments: [place], nextCursor: null });
+      expect(await listed()).toEqual({ contentId, count: 2, comments: [{ ...place, thread: [answer] }], nextCursor: null });
       // While it waits it is nobody's to reply to, to like or to report.
       expect(refusal(await comment(carol, 'Hello?', commentId))).toEqual([404, NO_COMMENT]);
       for (const url of ['/like', '/report']) expect(refusal(await req(carol, 'POST', url, { contentId, commentId }))).toEqual([404, NO_COMMENT]);
@@ -513,7 +513,7 @@ for (const target of TARGETS) {
       ctx.clock.now += 1000;
       expect(ok(await decideOn(mod, commentId, 'accept'), 200)).toEqual({ contentId, commentId, status: 'published' });
       const { status: _again, ...back } = again;
-      expect(await listed()).toEqual({ contentId, count: 2, comments: [back], nextCursor: null });
+      expect(await listed()).toEqual({ contentId, count: 2, comments: [{ ...back, thread: [answer] }], nextCursor: null });
       expect(ok(await repliesTo(commentId), 200)).toMatchObject({ count: 1, comments: [answer] });
       expect(await ctx.comments.getHeld(contentId, commentId)).toBeNull();
       expect(await rows()).toEqual([]);
@@ -528,7 +528,7 @@ for (const target of TARGETS) {
       expect(ok(await decideOn(root, commentId, 'reject'), 200)).toEqual({ contentId, commentId, status: 'deleted' });
       const gone = { ...place, status: 'deleted' };
       for (const u of [null, bob, mod]) expect(ok(await one(u, commentId), 200)).toEqual(gone);
-      expect(await listed()).toEqual({ contentId, count: 2, comments: [gone], nextCursor: null });
+      expect(await listed()).toEqual({ contentId, count: 2, comments: [{ ...gone, thread: [answer] }], nextCursor: null });
       expect(ok(await repliesTo(commentId), 200)).toEqual({ contentId, commentId, count: 1, comments: [answer], nextCursor: null });
       expect(await ctx.comments.getHeld(contentId, commentId)).toBeNull();
       expect(await ctx.comments.likes(contentId, [commentId])).toEqual([0]);
@@ -590,7 +590,7 @@ for (const target of TARGETS) {
       // Accepted, a reply is published under what is left of the comment it replies to.
       ok(await decideOn(mod, orphan, 'accept'), 200);
       expect(ok(await repliesTo(cleaned.commentId), 200)).toMatchObject({ count: 1, comments: [{ commentId: orphan, text: 'More spam' }] });
-      expect(await listed()).toEqual({ contentId, count: 2, comments: [{ ...left, replies: 1 }], nextCursor: null });
+      expect(await listed()).toEqual({ contentId, count: 2, comments: [{ ...left, replies: 1, thread: [expect.objectContaining({ commentId: orphan, text: 'More spam' })] }], nextCursor: null });
       ok(await decideOn(mod, elsewhere, 'reject'), 200);
       // The last reply deleted, nothing is left of either.
       ok(await req(carol, 'DELETE', `/content/${contentId}/comments/${orphan}`), 200);
