@@ -180,7 +180,7 @@ for (const target of TARGETS) {
         publisher: { userId: alice.userId, username: 'alice' },
         preview: { kind: 'text', text: 'Flooding closes the coast road in Mumbai #news' },
         tags: ['news'],
-        likes: 1,
+        likes: 2,
         aiGenerated: false,
       });
       expect(results[0]!.repost).toBeUndefined();
@@ -327,7 +327,7 @@ for (const target of TARGETS) {
         publisher: { userId: alice.userId, username: 'alice' },
         preview: { kind: 'text', text: 'An old lighthouse story #news' },
         tags: ['news'],
-        likes: 0,
+        likes: 1,
         createdAt: new Date(postedAt).toISOString(),
       });
     });

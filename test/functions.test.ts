@@ -133,7 +133,9 @@ describe('functions', () => {
     const content = await d.call('content', 'GET', `/content/${contentId}`);
     expect(content.status).toBe(200);
     expect(content.json()).toMatchObject({ contentId, text: 'hello from a function #news' });
-    expect((await d.call('api', 'POST', '/like', { ...alice, contentId })).status).toBe(201);
+    // Liked by its publisher since the store function wrote it, which the function that takes likes finds.
+    const ownLike = await d.call('api', 'POST', '/like', { ...alice, contentId });
+    expect([ownLike.status, ownLike.json()]).toEqual([200, { contentId, likes: 1, alreadyLiked: true }]);
 
     // Each function has its own routes and nobody else's.
     const routes: [GroupName, string, string][] = [

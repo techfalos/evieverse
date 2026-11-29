@@ -716,7 +716,7 @@ const ConfigSchema = z.object({
     maxLookbackDays: z.coerce.number().int().min(7).default(90),
     /** In an engaged feed, one in this many picks per tag is new low-like content (0 disables). A popular feed has none: it is in the order of its likes. */
     freshEvery: z.coerce.number().int().min(0).default(4),
-    /** Records with at most this many likes count as fresh. */
+    /** Records with at most this many likes count as fresh, beside the like a post starts with, which is its publisher's: 0 is a post nobody else has liked. */
     freshMaxLikes: z.coerce.number().int().min(0).default(0),
     /** Fresh picks are sampled per feed session from this many newest eligible records per tag in the feed's window. */
     freshPool: int(200),

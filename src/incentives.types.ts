@@ -19,7 +19,7 @@ export interface IncentiveTerms {
 /** A user who liked a creator's posts in a period, as far as the creator's score goes by them. */
 export interface Liker {
   userId: string;
-  /** What their like weighs before their account's age does: the likes of all of their own posts that count. */
+  /** What their like weighs before their account's age does: the likes of all of their own posts that count, from others than themselves. */
   likes: number;
   /** When they registered. */
   createdAt: number;

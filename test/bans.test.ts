@@ -94,10 +94,11 @@ for (const target of TARGETS) {
       expect(await refused(like(alice, bobs, commentId))).toEqual(refusal);
       expect(await refused(like(alice, NO_USER))).toEqual(refusal);
       expect(await refused(like(alice, bobs))).toEqual(refusal);
-      expect(ok(await req(null, 'GET', `/content/${bobs}`))).toMatchObject({ likes: 1 });
+      // Hers, beside bob's own, which his post started with.
+      expect(ok(await req(null, 'GET', `/content/${bobs}`))).toMatchObject({ likes: 2 });
       expect(ok(await req(null, 'GET', `/content/${bobs}/comments`)).comments).toMatchObject([{ commentId, likes: 1 }]);
       // They are still hers to take back, which adds nothing to the server; and then no longer hers to give.
-      expect(ok(await req(alice, 'DELETE', '/like', { contentId: bobs }))).toEqual({ contentId: bobs, likes: 0, wasLiked: true });
+      expect(ok(await req(alice, 'DELETE', '/like', { contentId: bobs }))).toEqual({ contentId: bobs, likes: 1, wasLiked: true });
       expect(ok(await req(alice, 'DELETE', '/like', { contentId: bobs, commentId }))).toEqual({ contentId: bobs, commentId, likes: 0, wasLiked: true });
       expect(await refused(like(alice, bobs))).toEqual(refusal);
       expect(await refused(like(alice, bobs, commentId))).toEqual(refusal);
@@ -112,7 +113,7 @@ for (const target of TARGETS) {
       ok(await req(alice, 'DELETE', `/content/${first}`), 202);
       // The refusal is hers alone.
       ok(await req(bob, 'POST', `/content/${bobs}/comments`, { text: 'Bob can' }), 201);
-      ok(await like(bob, bobs), 201);
+      ok(await like(mod, bobs), 201);
       ok(await like(bob, bobs, commentId), 201);
     });
 

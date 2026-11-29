@@ -263,6 +263,33 @@ describe('planFeed fresh injection', () => {
     expect(liked).toEqual([...liked].sort((a, b) => b - a));
   });
 
+  it("takes a post that has its publisher's like alone for fresh, and a repost's record that has had none since", () => {
+    const liked = Array.from({ length: 50 }, (_, i) => item(['news'], 2 * HOUR + i * 60_000, 10 + i));
+    const at = (i: number) => (i + 1) * 60_000;
+    // A post starts with its publisher's like, which no reader gave it: with that one it is new to everyone else, and with another it isn't.
+    const own = Array.from({ length: 5 }, (_, i) => item(['news'], at(i), 1));
+    const twice = Array.from({ length: 5 }, (_, i) => item(['news'], at(5 + i), 2));
+    // A repost's record counts the likes since the repost, and starts with none.
+    const reposted = Array.from({ length: 5 }, (_, i) => ({ ...item(['news'], at(10 + i), 0), repost: true }));
+    const repostedLiked = Array.from({ length: 5 }, (_, i) => ({ ...item(['news'], at(15 + i), 1), repost: true }));
+    const items = [...liked, ...own, ...twice, ...reposted, ...repostedLiked];
+
+    // Ten fresh slots, the 2nd pick and every 4th after: each of the ten that are fresh, and none of the others.
+    const picks = plan(items, ['news'], { limit: 40, fresh: fresh(1) }).picks[0]!;
+    const slots = picks.filter((_, i) => i % 4 === 1).map((c) => c.contentId);
+    expect(slots.sort()).toEqual(idsOf([...own, ...reposted]).sort());
+    // The rest of the page is in the order of its likes, as ever.
+    const rest = picks.filter((_, i) => i % 4 !== 1).map((c) => c.likes);
+    expect(rest).toEqual([...rest].sort((a, b) => b - a));
+    expect(Math.min(...rest)).toBeGreaterThan(2);
+
+    // More likes than none can be fresh (FEED_FRESH_MAX_LIKES): they are counted beside the publisher's, which a repost's record hasn't.
+    const others = [...liked, ...twice, ...repostedLiked];
+    expect(ids(plan(others, ['news'], { limit: 40, fresh: fresh(1) }))).toEqual(mostLikedFirst(others).slice(0, 40));
+    const more = plan(others, ['news'], { limit: 40, fresh: { ...fresh(1), maxLikes: 1 } }).picks[0]!;
+    expect(more.filter((_, i) => i % 4 === 1).map((c) => c.contentId).sort()).toEqual(idsOf([...twice, ...repostedLiked]).sort());
+  });
+
   it('samples fresh content per session seed, reproducibly', () => {
     const items = busy();
     const a = zeroLikes(plan(items, ['news'], { limit: 20, fresh: fresh(1) }));
@@ -401,18 +428,19 @@ describe('planFeed engaged algorithm', () => {
   it("is each tag's most liked in turn, with fresh slots, where it is told nothing of its reader or nothing matches: of one tag, the popular feed with them, pick for pick", () => {
     const items = [...tagOf('news'), ...tagOf('sports')];
     const tags = ['news', 'sports'];
+    // Fresh with 5 likes at most beside the one a post starts with, which is its publisher's: 6 in all.
     const fresh = { ...FRESH, maxLikes: 5, seed: 3 };
     // Of one tag, the fresh slots are all that tells it from the popular feed: with none, it is that feed.
     const one = plan(items, ['news'], { limit: 20, fresh });
-    expect(one.picks.flat().some((c) => c.likes <= 5)).toBe(false);
-    expect(plan(items, ['news'], { algorithm: 'engaged', limit: 20, fresh }).picks[0]![1]!.likes).toBeLessThanOrEqual(5);
+    expect(one.picks.flat().some((c) => c.likes <= 6)).toBe(false);
+    expect(plan(items, ['news'], { algorithm: 'engaged', limit: 20, fresh }).picks[0]![1]!.likes).toBeLessThanOrEqual(6);
     const plain = plan(items, ['news'], { algorithm: 'engaged', limit: 20 });
     expect([plain.picks, plain.order, plain.after, plain.truncated]).toEqual([one.picks, one.order, one.after, one.truncated]);
     // Of several, each has its fresh slots, and the tags take turns (which a popular feed's don't).
     const popular = plan(items, tags, { limit: 40, fresh });
-    expect(popular.picks.flat().some((c) => c.likes <= 5)).toBe(false);
+    expect(popular.picks.flat().some((c) => c.likes <= 6)).toBe(false);
     const untold = plan(items, tags, { algorithm: 'engaged', limit: 40, fresh });
-    expect(untold.picks.map((list) => list[1]!.likes <= 5)).toEqual([true, true]);
+    expect(untold.picks.map((list) => list[1]!.likes <= 6)).toEqual([true, true]);
     expect(untold.order).toEqual(Array.from({ length: 40 }, (_, i) => i % 2));
     for (const told of [{ scores: new Map<string, number>(), seed: 3 }, { scores: new Map([['c-elsewhere', 500]]), seed: 3 }]) {
       const p = plan(items, tags, { algorithm: 'engaged', limit: 40, fresh, engaged: told });

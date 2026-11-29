@@ -501,7 +501,7 @@ for (const target of TARGETS) {
       const all = await posts(alice.userId);
       expect(ids(all)).toEqual(newestFirst);
       expect(all).toMatchObject({ userId: alice.userId, banned: false, pinned: [], nextCursor: null });
-      expect(all.posts[0]).toMatchObject({ contentId: written[4], publisher: { userId: alice.userId, username: 'alice' }, preview: { kind: 'text', text: 'Post 5 #news' }, tags: ['news'], likes: 1 });
+      expect(all.posts[0]).toMatchObject({ contentId: written[4], publisher: { userId: alice.userId, username: 'alice' }, preview: { kind: 'text', text: 'Post 5 #news' }, tags: ['news'], likes: 2 });
       expect(ids(await posts(bob.userId))).toEqual([bobs]);
       expect(ids(all)).not.toContain(held);
 

@@ -43,10 +43,22 @@ function freshKey(seed: number, contentId: string): number {
   return h >>> 0;
 }
 
-/** The newest `pool` records with few likes, in the order of their keys for this session. */
+/**
+ * Whether a record has few enough likes for a fresh slot: `maxLikes` at most, beside the one a
+ * post starts with. A post is liked by its publisher from when it is created (see contentWriter's
+ * write), which no reader gave it, so a record of where a post was created has one like more to
+ * be fresh with. A repost's record counts the likes since the repost, and starts with none.
+ *
+ * An index entry doesn't say whose its likes are, so this goes by where the record is from, and
+ * a record that started with no like has that one to spare too: the entry for a post on another
+ * server, a post from before posts started with a like, and one whose publisher took theirs back.
+ */
+const isFresh = (c: Candidate, fresh: FreshOptions) => c.likes <= fresh.maxLikes + (c.repost ? 0 : 1);
+
+/** The newest `pool` records with few likes (see isFresh), in the order of their keys for this session. */
 function freshPool(list: Candidate[], fresh: FreshOptions): { records: Candidate[]; keys: number[] } {
   const pool = list
-    .filter((c) => c.likes <= fresh.maxLikes)
+    .filter((c) => isFresh(c, fresh))
     .sort((a, b) => b.createdAt - a.createdAt || byId(a, b))
     .slice(0, fresh.pool)
     .map((c) => ({ c, key: freshKey(fresh.seed, c.contentId) }))
@@ -221,7 +233,7 @@ export function planFeed(perTag: Candidate[][], opts: PlanOptions): FeedPlan {
   const source = (t: number): { from: Candidate[][]; at: number[]; lead?: true } => {
     if (leads > 0 && picked[t] === 0 && next(newest, newestPos, t)) return { from: newest, at: newestPos, lead: true };
     if (engaged && picked[t]! % ENGAGED_EVERY === ENGAGED_EVERY - 1 && next(matching, matchPos, t)) return { from: matching, at: matchPos };
-    if (!fresh || picked[t]! % fresh.every !== 1 % fresh.every || peek(t)!.likes <= fresh.maxLikes || !next(pools, freshPos, t)) return { from: lists, at: pos };
+    if (!fresh || picked[t]! % fresh.every !== 1 % fresh.every || isFresh(peek(t)!, fresh) || !next(pools, freshPos, t)) return { from: lists, at: pos };
     return { from: pools, at: freshPos };
   };
 

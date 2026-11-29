@@ -14,7 +14,8 @@ import { DAY } from './time.js';
  *     that counts, and still have it there: a like that was taken back is gone. Each is counted
  *     once, however many of the creator's posts they liked
  *   - a liker is worth the likes of all of their own posts that count, whenever those were given
- *     (their `likes`): someone nobody likes adds nothing, and an account made to like does too
+ *     (their `likes`): someone nobody likes adds nothing, and an account made to like does too.
+ *     Their own like of a post of theirs, which every post starts with, is not one of them
  *   - that is weighted by the age of the liker's account: 1 in its first month, and one more for
  *     each month after, up to `fullWeightMonths` (see ageWeight)
  *   - of the likers who registered in the same calendar month, only `accountsPerMonth` count:

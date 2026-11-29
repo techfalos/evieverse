@@ -1045,12 +1045,13 @@ for (const target of TARGETS) {
       expect(ok(await one(null, contentId, answer), 200)).toMatchObject({ likes: 1 });
       expect(await replies(contentId, commentId)).toMatchObject({ comments: [{ commentId: answer, likes: 1 }] });
 
-      // A like is an object in the content store, and no row: the post's likes are its own.
+      // A like is an object in the content store, and no row: the post's likes are its own, which so far are the one each post started with, its publisher's.
       expect(await likers(contentId, commentId)).toEqual([bob.userId, carol.userId].sort());
       expect(await likers(contentId, answer)).toEqual([alice.userId]);
-      expect(await ctx.db.selectFrom('likes').selectAll().execute()).toEqual([]);
-      expect(ok(await like(alice, contentId))).toEqual({ contentId, likes: 1, alreadyLiked: false });
-      expect(await ctx.db.selectFrom('likes').select(['user_id', 'content_id']).execute()).toEqual([{ user_id: alice.userId, content_id: contentId }]);
+      const postLikes = async () => (await ctx.db.selectFrom('likes').select(['user_id', 'content_id']).execute()).map((r) => `${r.content_id} ${r.user_id}`).sort();
+      expect(await postLikes()).toEqual([`${contentId} ${alice.userId}`, `${closed} ${alice.userId}`].sort());
+      expect(ok(await like(bob, contentId))).toEqual({ contentId, likes: 2, alreadyLiked: false });
+      expect(await postLikes()).toEqual([`${contentId} ${alice.userId}`, `${contentId} ${bob.userId}`, `${closed} ${alice.userId}`].sort());
       expect(ok(await one(null, contentId, commentId), 200)).toMatchObject({ likes: 2 });
 
       // Redis has nothing of them: the likes are counted from the store, and a like made is still made.

@@ -4,12 +4,14 @@ How an Evieverse instance runs in Docker: the container [Getting started](../REA
 
 An instance is three programs: the API, the compactor, which is the only writer of what's published and also processes videos, and a Redis or Valkey, which holds the feed index. Neither the API nor the compactor starts without `REDIS_URL`.
 
+Beside them runs a fourth, the job runner, which does what the server does by the clock: today, working out the engagement scores and the payouts of a server that offers [creator incentives](CONFIG.md#creator-incentives). It reads the database alone, with the API's settings, and has nothing to do on a server that offers none.
+
 The [`Dockerfile`](../Dockerfile) builds two images, which aren't published to a registry, so build them from a clone:
 
 | Image | Built with | What a container of it runs |
 | --- | --- | --- |
-| The whole server | `--target standalone` | All three: the API, the compactor and a Valkey of its own. One container is an instance. |
-| One role | No target | The API, or the compactor when its command is `compactor`. An instance is then one or more containers that run the API, one that runs the compactor, and a Redis or Valkey they all reach. |
+| The whole server | `--target standalone` | All of them: the API, the compactor, the job runner and a Valkey of its own. One container is an instance. |
+| One role | No target | The API, or the compactor when its command is `compactor`, or the job runner when it's `node dist/jobs.js`. An instance is then one or more containers that run the API, one that runs the compactor, a Redis or Valkey they all reach, and, where the server offers creator incentives, one that runs the job runner. |
 
 Both have ffmpeg for videos. Both hold the compactor and the trust plugins, which are written in Rust (`compactor/`), so building an image compiles them. The first build takes several minutes. Later ones reuse what was compiled until a file under `compactor/` changes or a migration is added.
 
@@ -21,6 +23,7 @@ In the whole-server image every piece starts out inside the one container, and m
 | Feed index | The container's own Valkey, which keeps its data on the volume (`/app/data/valkey`) and holds at most `VALKEY_MAXMEMORY` (`512mb`) | `REDIS_URL`: a Valkey or Redis somewhere else, not in cluster mode, with the `volatile-lru` eviction policy. The container then starts none of its own |
 | Posts' files | Files on the volume (`/app/data/content`) | `CONTENT_SCHEME` and `CONTENT_OPTIONS`: an S3-compatible store ([Where the files go](#where-the-files-go)) |
 | Compactor | Inside the container, beside the API | The one-role image: a container of its own that runs `compactor`, with the API's settings and volumes ([A server on the internet](#a-server-on-the-internet)) |
+| Job runner | Inside the container, beside the API | The one-role image: a container of its own that runs `node dist/jobs.js`, with the API's settings. It needs a volume only to reach a SQLite database on one |
 | HTTPS | None: plain HTTP on port 3000 | A reverse proxy in front, with `PUBLIC_BASE_URL` and `TRUST_PROXY` |
 
 Everything a container keeps is under `/app/data`, so mount a volume there. A container's own files go when the container is replaced, so the image doesn't start on a SQLite database that isn't on a mounted volume (`DB_REQUIRE_VOLUME`, which the image sets): it stops with an error that says so, instead of losing the database later.
@@ -36,10 +39,11 @@ curl http://localhost:3000/health         # {"ok":true}
 
 - Its settings are shell or `.env` variables that the file reads, such as `SERVER_PORT`, `CORS_ORIGINS`, `TAGGING_MODE` and `SUPPORT_EMAIL`. The file lists them all.
 - Dislikes are off, as on any instance that doesn't say otherwise. `DISLIKES=true` turns them on ([CONFIG.md](CONFIG.md#dislikes)): every post's `dislikes` is then its count, where it was `null`.
+- Creator incentives are off too. `MONETIZATION_INCENTIVES=true` turns them on, and then needs `MONETIZATION_INCENTIVES_NETWORK`, `MONETIZATION_INCENTIVES_CURRENCY` and `MONETIZATION_INCENTIVES_POOL`, without which the container doesn't start ([CONFIG.md](CONFIG.md#creator-incentives)). The container's own job runner then works out the scores and the payouts: there's nothing more to run.
 - It's set up for a machine of your own, not for the internet. It accepts browser requests from any origin (`CORS_ORIGINS`), and raises the limits on registrations and feeds. For an instance on the internet, use [A server on the internet](#a-server-on-the-internet).
 - It publishes port 3000 and nothing else. The container's Valkey listens inside the container alone, with no password, and the database is a file.
-- The three programs start and end together: Valkey first, then the API, then the compactor. If one of them ends, the container stops the other two and exits with `1`, so a restart policy starts all three again (`restart: unless-stopped`, which this file doesn't set). `docker compose stop` gives them 30 seconds to finish: the requests under way, the compactor's pass, and Valkey writing what it holds.
-- All three write to the container's log: `docker compose -f docker-compose.server.yml logs -f app`.
+- The four programs start and end together: Valkey first, then the API, then the job runner, then the compactor. If one of them ends, the container stops the others and exits with `1`, so a restart policy starts them all again (`restart: unless-stopped`, which this file doesn't set). `docker compose stop` gives them 30 seconds to finish: the requests under way, the compactor's pass, the batch a scheduled job is on, and Valkey writing what it holds.
+- All four write to the container's log: `docker compose -f docker-compose.server.yml logs -f app`.
 - The compactor is also a command inside the container, for what is run by hand: `docker compose -f docker-compose.server.yml exec app compactor --rebuild --once` makes the feed index again from the database and the content store, and `exec app compactor reindex` writes again what search reads, and counts the posts that aren't counted yet.
 - To start over, `docker compose -f docker-compose.server.yml down -v` removes the container and its data.
 
@@ -82,12 +86,12 @@ See [CLI.md](CLI.md) for the CLI.
 
 ## A server on the internet
 
-What follows puts an instance on one server that a domain name points at: the API and the compactor on Postgres and Valkey, each in a container of its own, posts' files on a volume, and [Caddy](https://caddyserver.com) in front, which gets the HTTPS certificate. Save it beside the `Dockerfile` as `docker-compose.prod.yml`:
+What follows puts an instance on one server that a domain name points at: the API, the compactor and the job runner on Postgres and Valkey, each in a container of its own, posts' files on a volume, and [Caddy](https://caddyserver.com) in front, which gets the HTTPS certificate. Save it beside the `Dockerfile` as `docker-compose.prod.yml`:
 
 ```yaml
 name: evieverse
 
-# What the API and the compactor share: each reads its settings for itself.
+# What the API, the compactor and the job runner share: each reads its settings for itself.
 x-app-env: &app-env
   DATABASE_URL: postgres://evieverse:${POSTGRES_PASSWORD}@postgres:5432/evieverse
   PUBLIC_BASE_URL: https://${DOMAIN}
@@ -127,6 +131,16 @@ services:
     environment: *app-env
     volumes: [content:/app/data]
 
+  jobs:
+    extends: { file: compose.base.yml, service: app }
+    image: evieverse
+    restart: unless-stopped
+    command: ['node', 'dist/jobs.js']
+    healthcheck: { disable: true }
+    depends_on:
+      app: { condition: service_healthy }
+    environment: *app-env
+
   caddy:
     image: caddy:2
     restart: unless-stopped
@@ -163,7 +177,8 @@ Things to know:
 - `PUBLIC_BASE_URL` is what the links to media in feeds are made from, and the address the CLI installs from.
 - Postgres takes its password when its volume is first made. Changing `POSTGRES_PASSWORD` afterwards changes only what the server sends.
 - The API and the compactor are the same image with a different command, and read the same settings and the same volume. The API brings the database up to date as it starts, and the compactor waits for that. There is one compactor, however many containers run the API.
-- More settings go in `x-app-env`, which gives them to both. A browser client on another origin needs `CORS_ORIGINS`. For the instance's posts to be reposted on other instances, it needs `REPOSTS_SIGNING_KEYS` (`openssl rand -base64 32`). For posts to be disliked, it needs `DISLIKES: 'true'`.
+- The job runner is the same image again, with the command `node dist/jobs.js`. It stays up, and runs each scheduled job when it's due: the engagement scores and the payouts of [creator incentives](CONFIG.md#creator-incentives), once a day and at the end of each payout interval. It reads the database alone, so it mounts no volume, and it waits for the API to bring the database up to date, as the compactor does. One is enough, and a second does no harm: a job is one runner's at a time. On a server that offers no incentives it has nothing to do, and the `jobs` service can be left out.
+- More settings go in `x-app-env`, which gives them to all three. A browser client on another origin needs `CORS_ORIGINS`. For the instance's posts to be reposted on other instances, it needs `REPOSTS_SIGNING_KEYS` (`openssl rand -base64 32`). For posts to be disliked, it needs `DISLIKES: 'true'`. To offer creator incentives, it needs `MONETIZATION_INCENTIVES: 'true'` with the network, the currency and the pool ([CONFIG.md](CONFIG.md#creator-incentives)).
 - Files are uploaded through the proxy, in the request to `POST /store`, up to `MAX_UPLOAD_BYTES` (5 GiB). Caddy sets no limit on a request's size. Another proxy may: nginx's is 1 MB until you raise it.
 - Videos are the CPU work, and the compactor's container does it. Where they're common, the server wants 2 CPUs and 2 GB of memory. On a smaller one, `VIDEO_PROCESSING: 'false'` stores them as they're sent, and fewer `VIDEO_HEIGHTS` cut the work.
 - Memory: Valkey grows to 512 MB at most, as `compose.base.yml` sets it ([how much it needs](IAC.md#redis)).
@@ -203,6 +218,15 @@ The instance now counts its posts, and each hashtag's: [`GET /rules`](API.md#get
 - A client that read `GET /tags` before reads it as it did: the most recently active first, 200 hashtags unless it asks for more. What's new is each hashtag's `postCount` and the list's `nextCursor`.
 - The counts are the new compactor's to keep. A compactor of the version before, run on this database, counts nothing, and a post it deletes stays in the counts ([IAC.md](IAC.md#upgrading-to-post-counts) says how to count again from nothing).
 
+### Upgrading to scheduled jobs and creator incentives
+
+The instance now has a job runner, and can offer its creators [incentives](API.md#creator-incentives), which the job runner scores. The upgrade is the usual one, `git pull` and `up -d --build`, with nothing to run by hand:
+
+- The API adds the tables as it starts (migration `0023_incentives`). They're empty, and stay so on an instance that offers no incentives.
+- The whole-server image starts the job runner inside the container by itself. `docker-compose.yml` and `testbed/docker-compose.yml` have a `jobs` service for it.
+- A stack of your own, such as the one above from before it had one, gets the `jobs` service added to it. Without one, an instance with incentives on takes creators' payout addresses and never scores anyone: [`GET /monetization/incentives`](API.md#where-things-stand) shows an admin whether the job has run.
+- Incentives stay off until `MONETIZATION_INCENTIVES` says otherwise, and the job runner has nothing to do until then.
+
 ## Where the files go
 
 A cloud deployment keeps posts' files in a bucket. A container needs none: where files are kept is a setting (`CONTENT_SCHEME`, `CONTENT_OPTIONS`), and it decides how they travel between clients and the instance.
@@ -229,13 +253,13 @@ CONTENT_OPTIONS='{"bucket":"evieverse","region":"us-east-1","endpoint":"https://
 
 Change the setting where the stack reads it, then have Compose recreate the containers whose settings changed. [CONFIG.md](CONFIG.md) lists the settings and how to write a value, and [IAC.md](IAC.md#deploying-a-change) has the same for a Terraform deployment.
 
-A setting is read by each program on its own, so each one that reads it needs the new value: the API and the compactor. In the whole-server image they share one container's environment. In a stack that runs them apart, give it to both containers, which a shared block such as `x-app-env` does.
+A setting is read by each program on its own, so each one that reads it needs the new value: the API, the compactor and the job runner. In the whole-server image they share one container's environment. In a stack that runs them apart, give it to each of their containers, which a shared block such as `x-app-env` does.
 
 Where the setting goes depends on the stack:
 
 - `docker-compose.server.yml`: the shell or `.env` variable the file reads, such as `CORS_ORIGINS`, `TAGGING_MODE` and `TAGGING_SERVER_TAGS`, or the `environment:` of `app`.
-- `docker-compose.prod.yml`: the `x-app-env` block, which the compactor shares with the API, or its `.env`.
-- [`docker-compose.yml`](../docker-compose.yml) and [`testbed/docker-compose.yml`](../testbed/docker-compose.yml): the `x-app-env` block, which the compactor shares with the API, or the `environment:` of the service.
+- `docker-compose.prod.yml`: the `x-app-env` block, which the compactor and the job runner share with the API, or its `.env`.
+- [`docker-compose.yml`](../docker-compose.yml) and [`testbed/docker-compose.yml`](../testbed/docker-compose.yml): the `x-app-env` block, which the compactor and the job runner (their `jobs` service) share with the API, or the `environment:` of the service.
 
 Then recreate the containers. Their data volumes stay:
 
@@ -248,4 +272,4 @@ docker compose -f testbed/docker-compose.yml up -d
 
 A change to a **language or a plugin** is a change to the code, which is part of the image: add `--build`. A plugin is compiled, so that build takes longer than one that changed a language. A change to a setting never needs a rebuild.
 
-A value the API or the compactor refuses stops it as it starts, with the name of the setting: `docker compose -f docker-compose.server.yml logs app` shows it, and `logs compactor` where the compactor has a container of its own.
+A value the API, the compactor or the job runner refuses stops it as it starts, with the name of the setting: `docker compose -f docker-compose.server.yml logs app` shows it, and `logs compactor` and `logs jobs` where the compactor and the job runner have containers of their own.

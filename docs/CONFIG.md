@@ -292,7 +292,7 @@ Views have no setting. Every server counts them: a post's `views` goes up by one
 | `FEED_PREVIEW_WORDS`        | `feed.previewWords`         | number | `100`   | Words of a text post or caption copied into each record's preview...                                                                                                            |
 | `FEED_PREVIEW_CHARS`        | `feed.previewChars`         | number | `1000`  | ...and at most this many characters of them, which bounds text written without spaces.                                                                                          |
 | `FEED_FRESH_EVERY`          | `feed.freshEvery`           | number | `4`     | In an engaged feed, one in this many picks per hashtag is new, low-like content (0: off). A popular feed has none.                                                              |
-| `FEED_FRESH_MAX_LIKES`      | `feed.freshMaxLikes`        | number | `0`     | Records with at most this many likes count as fresh.                                                                                                                            |
+| `FEED_FRESH_MAX_LIKES`      | `feed.freshMaxLikes`        | number | `0`     | Records with at most this many likes from others than the post's publisher count as fresh: every post starts with its publisher's own like, which isn't counted.                |
 | `FEED_FRESH_POOL`           | `feed.freshPool`            | number | `200`   | Fresh picks are sampled per feed session from this many of the newest eligible records per hashtag in the feed's window.                                                        |
 | `FEED_RELATED_TAGS`         | `feed.relatedTags`          | number | `3`     | A feed asked to add related hashtags adds at most this many for each hashtag asked for, the most related first (0: none).                                                       |
 | `FEED_RELATED_MIN_POSTS`    | `feed.relatedMinPosts`      | number | `5`     | A hashtag is related to another once at least this many posts carry both...                                                                                                     |
@@ -326,6 +326,32 @@ The server can show the ads its admins keep (`/monetization/ads`). Both ways of 
 
 
 The compactor needs the same two settings as the API, the ones that show ads: it doesn't read `MONETIZATION_SPONSORED_LABEL`, which the API alone goes by, as it answers a request. It publishes the ads to Redis, where feeds and posts read them, and only where one of the two is on. With both off it skips that, and reads nothing for it. The compose files and the Terraform modules' `environment` give the API and the compactor the same settings. Where you run the compactor yourself, set them for it too: with them on for the API alone, a new ad isn't shown, and one that was changed or deleted shows as it last was.
+
+### Creator incentives
+
+The server can pay its creators: a pool of a cryptocurrency, shared at the end of every payout interval among the creators with the highest engagement scores of that interval ([API.md](API.md#creator-incentives)). It's off by default.
+
+- The server never pays anyone itself, and holds no private key, seed phrase or anything else to sign with. It keeps the public address each creator asks to be paid at, works out who is owed what, and records what its admins say they paid, from wallets of their own. None of these settings is a credential.
+- A creator is paid only if they set an address. A score is read by admins only: no creator is shown their own.
+- The scores are worked out, and the intervals closed, by the job runner: a program of its own beside the API and the compactor, which reads these settings as the API does. It's `npm run jobs` from source, the `jobs` service of the compose files, inside the one container of the whole-server image ([Docker](DOCKER.md)), and a scheduled task on a Terraform deployment ([IAC.md](IAC.md#scheduled-jobs)). Without one, nothing is scored and no interval closes. Like the compactor it never brings the database up to date: one that stays up waits until the schema is there, and one a schedule starts ends with an error until it is.
+
+
+| Variable                                      | File key                                    | Format           | Default | What it does |
+| --------------------------------------------- | ------------------------------------------- | ---------------- | ------- | ------------ |
+| `MONETIZATION_INCENTIVES`                     | `monetization.incentives.enabled`           | true/false       | `false` | `true`: the server offers incentives. It then needs the network, the currency and the pool below, and doesn't start without all three. [`GET /rules`](API.md#get-rules) gives the offer to anyone who asks, as `incentives`. |
+| `MONETIZATION_INCENTIVES_NETWORK`             | `monetization.incentives.network`           | choice           | unset   | The network the pool is paid on, which is the network a creator's payout address has to be of: `bitcoin`, `evm` (Ethereum and the chains that share its addresses, such as Base, Arbitrum and Polygon) or `solana`. Changing it leaves the addresses creators set for the old network where they are, and unpaid until each sets a new one. |
+| `MONETIZATION_INCENTIVES_CURRENCY`            | `monetization.incentives.currency`          | text             | unset   | What the pool is in, as the server shows it: a ticker of 1 to 16 letters and digits, such as `BTC`, `ETH`, `USDC` or `SOL`. It's a name to show: the server looks nothing up by it. |
+| `MONETIZATION_INCENTIVES_POOL`                | `monetization.incentives.pool`              | text (a decimal) | unset   | The pool of one payout interval, in that currency: a decimal above zero with at most 8 decimal places, such as `0.05` or `2500`. A change holds for the interval that's open. |
+| `MONETIZATION_INCENTIVES_TOP`                 | `monetization.incentives.top`               | number           | `10`    | How many creators each interval pays: the ones with the highest engagement scores, 100 at most. A change holds for the interval that's open. |
+| `MONETIZATION_INCENTIVES_PAYOUT`              | `monetization.incentives.payout`            | choice           | `even`  | How the pool is shared among them. `even`: each gets the pool divided by `MONETIZATION_INCENTIVES_TOP`. `laddered`: the first gets half of the pool, the second a quarter, the third an eighth, and so on, halving each time; the part past the last place isn't paid out. Either way, a place nobody can be paid for isn't paid, and its share stays with you. A change holds for the interval that's open. |
+| `MONETIZATION_INCENTIVES_INTERVAL_DAYS`       | `monetization.incentives.intervalDays`      | number           | `30`    | The payout interval, in days, 3,660 at most. A change holds from the interval after the one that's open. |
+| `MONETIZATION_INCENTIVES_ACCOUNTS_PER_MONTH`  | `monetization.incentives.accountsPerMonth`  | number           | `10`    | A creator's engagement score counts the users who liked their posts in the interval, each by how many likes that user's own posts have from others than themselves. Of those users, only this many of the ones who registered in the same calendar month count: the ones whose own posts are liked most. So a wave of accounts made together adds no more than this many would. |
+| `MONETIZATION_INCENTIVES_FULL_WEIGHT_MONTHS`  | `monetization.incentives.fullWeightMonths`  | number           | `12`    | A like weighs more from an older account: 1 from an account in its first month, and one more for each month after that, up to this many (1,200 at most). `1`: every account's like weighs the same. |
+
+
+The API and the job runner need the same nine. The compactor reads none of them. The compose files and the Terraform modules' `environment` give every process the same settings; where you run the job runner yourself, start it with the API's. With the settings on for the API alone, creators can set addresses and nothing is ever scored: [`GET /monetization/incentives`](API.md#where-things-stand) shows an admin whether the job runs.
+
+Turning the setting off stops the scoring and closes no interval. Addresses and payouts stay, and admins can still settle what was owed. Turned on again, the interval that ended meanwhile is closed on the settings of then, so void the payouts of an interval you didn't mean to pay.
 
 ### Compactor
 
@@ -508,7 +534,7 @@ The Terraform modules also have variables of their own, for the infrastructure r
 
 Change the setting where it's kept (a `.env` file, a compose file or `terraform.tfvars`), then put it into effect the way your instance runs. [Local](#local) is for an instance on your own machine or servers, and [Cloud](#cloud) is for one on AWS, Google Cloud or Azure.
 
-Whichever you use, a setting is read by each process on its own, so **every process that reads it needs the new value**: the API nodes or functions, and the compactor. The Terraform modules and the compose files give them all the same settings. Where you run them yourself, change them all.
+Whichever you use, a setting is read by each process on its own, so **every process that reads it needs the new value**: the API nodes or functions, the compactor, and the job runner ([Creator incentives](#creator-incentives)). The Terraform modules and the compose files give them all the same settings. Where you run them yourself, change them all.
 
 A change to a **language or a plugin** is a change to the code: it needs a rebuild (`npm run build` for a language, `npm run build:native` for a plugin, `docker compose up --build`, or a Terraform apply, which rebuilds on its own) as well as a restart of the API and the compactor. A change to a setting never needs a rebuild.
 
@@ -523,15 +549,16 @@ npm run build                                   # only if you changed a language
 npm run build:native                            # only if you changed a plugin: it compiles the addon and the compactor, and needs Rust
 node --env-file=.env dist/server.js             # restart the server
 node --env-file=.env dist/compactor.js          # and the compactor, which is given the same settings
+node --env-file=.env dist/jobs.js               # and the job runner, where the server offers creator incentives
 ```
 
-With `npm run dev` there's nothing to build: stop it and start it again, which reads the changed `.env` (`tsx watch` restarts when source files change, not when the environment does). `npm run dev` is the API alone: the compactor runs beside it, and is restarted the same way. A bad value stops the server as it starts, with the name of the setting, and the compactor likewise.
+With `npm run dev` there's nothing to build: stop it and start it again, which reads the changed `.env` (`tsx watch` restarts when source files change, not when the environment does). `npm run dev` is the API alone: the compactor runs beside it, and is restarted the same way, as is the job runner. A bad value stops the server as it starts, with the name of the setting, and the compactor and the job runner likewise.
 
 Where you turned `DB_MIGRATE_ON_START` off, run the migrations first: `node --env-file=.env dist/db/migrate.js`.
 
 #### With Docker Compose
 
-Put the change in the file the stack reads: the `environment:` of the service (or the `x-app-env` block, which the compactor shares with the API) in `[docker-compose.yml](../docker-compose.yml)`, `[docker-compose.server.yml](../docker-compose.server.yml)` or `[testbed/docker-compose.yml](../testbed/docker-compose.yml)`, or the shell or `.env` variable that file reads, such as `CORS_ORIGINS`, `TAGGING_MODE` and `TAGGING_SERVER_TAGS` in `docker-compose.server.yml`. Then have Compose recreate the containers whose settings changed. Their data volumes stay:
+Put the change in the file the stack reads: the `environment:` of the service (or the `x-app-env` block, which the compactor and the job runner share with the API) in `[docker-compose.yml](../docker-compose.yml)`, `[docker-compose.server.yml](../docker-compose.server.yml)` or `[testbed/docker-compose.yml](../testbed/docker-compose.yml)`, or the shell or `.env` variable that file reads, such as `CORS_ORIGINS`, `TAGGING_MODE` and `TAGGING_SERVER_TAGS` in `docker-compose.server.yml`. Then have Compose recreate the containers whose settings changed. Their data volumes stay:
 
 ```sh
 docker compose -f docker-compose.server.yml up -d
@@ -550,7 +577,7 @@ sudo systemctl daemon-reload                  # only if you edited the unit file
 sudo systemctl restart evieverse evieverse-compactor
 ```
 
-The unit names are whatever you gave them. With several API nodes, restart them one at a time if you want no gap in service. Keep the compactor to one copy: stop the old one before starting the new, or rely on [its lease](IAC.md#compactor), which makes a second copy's passes wait.
+The unit names are whatever you gave them. Restart the job runner's unit too, where you run one (`node dist/jobs.js`), or let the next run of a cron entry (`node dist/jobs.js --once`) read the new settings. With several API nodes, restart them one at a time if you want no gap in service. Keep the compactor to one copy: stop the old one before starting the new, or rely on [its lease](IAC.md#compactor), which makes a second copy's passes wait.
 
 ### Cloud
 
@@ -588,7 +615,7 @@ terraform plan  -var subscription_id=00000000-0000-0000-0000-000000000000 -var l
 terraform apply -var subscription_id=00000000-0000-0000-0000-000000000000 -var location=eastus
 ```
 
-`terraform plan` shows what the apply would change without changing it. For a setting, it should list only the functions and the compactor. To apply exactly the plan you read, in a pipeline or after a review, save it:
+`terraform plan` shows what the apply would change without changing it. For a setting, it should list only the functions, the compactor and the task that runs the scheduled jobs. To apply exactly the plan you read, in a pipeline or after a review, save it:
 
 ```sh
 terraform plan -out=settings.tfplan [the same -var flags]
@@ -602,7 +629,7 @@ What the apply does depends on what you changed:
 
 | You changed                                   | The apply                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment` or `secrets`                    | Checks the new settings, and only then updates every function and the compactor with them. If the server refuses one, the apply stops there with the old settings still in use ([below](#when-a-setting-is-refused)). It doesn't rebuild the image, and the migrations have nothing to do. Running instances are replaced by ones with the new settings: a new Lambda configuration, a new Cloud Run revision, a new Container Apps revision. The compactor stops, finishing its pass where it can, and starts again, so there's a moment with none, which the next pass makes up. |
+| `environment` or `secrets`                    | Checks the new settings, and only then updates every function and the compactor with them. If the server refuses one, the apply stops there with the old settings still in use ([below](#when-a-setting-is-refused)). It doesn't rebuild the image, and the migrations have nothing to do. Running instances are replaced by ones with the new settings: a new Lambda configuration, a new Cloud Run revision, a new Container Apps revision. The compactor stops, finishing its pass where it can, and starts again, so there's a moment with none, which the next pass makes up. The scheduled jobs' task is started with the new settings from its next run on. |
 | A language, a plugin, or any file under `src` or `compactor` | Rebuilds the image and pushes it, checks the settings with the new image and runs the migrations, and only then updates the functions and the compactor. If either fails, the apply stops there with the old functions still serving.                                                                                                                                                                                                  |
 | `image`                                       | The same, with the image you name instead of one it builds.                                                                                                                                                                                                                                                                                                                                                                             |
 
@@ -615,7 +642,7 @@ Updating a function doesn't start it, so a setting the server refuses wouldn't s
 - The step's log says which setting, and why, for example "the functions would not start with these settings, so nothing was changed: TRUST_OPTIONAL_PLUGINS names urlhouse, which isn't one of the trust plugins this server was built with…". The step is named after the deployment, `<name>-migrate`: on AWS its log group is `/aws/lambda/<name>-migrate`, and on GCP and Azure it's the job's log.
 - Fix the value and apply again. The step runs again on every apply until it passes.
 
-What the check catches is what stops the server from starting: a value in the wrong format, a name that isn't one (a plugin in `TRUST_OPTIONAL_PLUGINS`, a `CONTENT_SCHEME`, a `DEFAULT_LANGUAGE` with no file), and settings that need each other (`TAGGING_MODE=server` without `TAGGING_SERVER_TAGS`, `urlhaus` without `URLHAUS_AUTH_KEY`, `pdq` without `PDQ_HASH_LIST`, `synthid` without `SYNTHID_API_KEY`). The last three of these fail sooner, in the plan. What it doesn't catch is a value the server starts with but that is wrong: a bucket that doesn't exist, or a key a service refuses, shows when it's used.
+What the check catches is what stops the server from starting: a value in the wrong format, a name that isn't one (a plugin in `TRUST_OPTIONAL_PLUGINS`, a `CONTENT_SCHEME`, a `DEFAULT_LANGUAGE` with no file), and settings that need each other (`TAGGING_MODE=server` without `TAGGING_SERVER_TAGS`, `MONETIZATION_INCENTIVES=true` without its network, currency or pool, `urlhaus` without `URLHAUS_AUTH_KEY`, `pdq` without `PDQ_HASH_LIST`, `synthid` without `SYNTHID_API_KEY`). The last three of these fail sooner, in the plan. What it doesn't catch is a value the server starts with but that is wrong: a bucket that doesn't exist, or a key a service refuses, shows when it's used.
 
 Things to know:
 
@@ -634,7 +661,7 @@ To check a change took effect, ask the instance. `curl "$(terraform output -raw 
 
 #### Without the Terraform modules
 
-Where you built the cloud setup yourself ([Setting it up yourself](IAC.md#setting-it-up-yourself)), change the settings where your platform keeps them, so that each API node, function and the compactor starts with them. Most platforms start new instances for a changed setting and retire the old, and the commands below do that:
+Where you built the cloud setup yourself ([Setting it up yourself](IAC.md#setting-it-up-yourself)), change the settings where your platform keeps them, so that each API node, function, the compactor and the job runner (or the scheduled task that runs the jobs) starts with them. Most platforms start new instances for a changed setting and retire the old, and the commands below do that:
 
 
 | Platform                        | What to change                                       | How                                                                                                                                                                                               |

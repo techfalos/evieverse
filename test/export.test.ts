@@ -70,6 +70,8 @@ for (const target of TARGETS) {
     };
     const everything = async (u: User, limit?: number) => (await pages(u, limit)).flatMap((p) => p.records);
     const ofType = (records: ExportRecord[], type: string) => records.filter((r) => r.type === type);
+    /** Orders records by the post each is of, as the ids compare: the order tests give what the database orders by them. */
+    const byContent = (a: ExportRecord, b: ExportRecord) => (String(a.contentId) < String(b.contentId) ? -1 : 1);
     const comment = (u: User, contentId: string, text: string, parentId?: string) => req(u, 'POST', `/content/${contentId}/comments`, { text, ...(parentId && { parentId }) });
     const likeComment = (u: User, contentId: string, commentId: string) => req(u, 'POST', '/like', { contentId, commentId });
     /** What the comment store's index says a user wrote and liked: the ids of the comments, in its order. */
@@ -191,7 +193,8 @@ for (const target of TARGETS) {
           mimeType: expect.stringContaining('text/plain'),
           comments: true,
           size: Buffer.byteLength('Flooding downtown #news'),
-          likes: 0,
+          // Her own, which a post has from when it is created.
+          likes: 1,
           views: 0,
           dislikes: null,
           aiGenerated: false,
@@ -208,7 +211,7 @@ for (const target of TARGETS) {
           mimeType: expect.stringContaining('text/plain'),
           comments: false,
           size: Buffer.byteLength('Made with a model #art'),
-          likes: 0,
+          likes: 1,
           views: 0,
           dislikes: null,
           aiGenerated: true,
@@ -225,7 +228,14 @@ for (const target of TARGETS) {
         { type: 'comment', commentId: said.commentId, contentId: bobs, parentId: remark.commentId, text: 'It did', aiGenerated: false, media: null, createdAt: saidAt, editedAt: null },
       ]);
       expect(ok(await req(alice, 'GET', `/content/${bobs}/comments/${said.commentId}`))).toMatchObject((({ type: _type, ...fields }) => fields)(ofType(records, 'comment')[0]!));
-      expect(ofType(records, 'like')).toEqual([{ type: 'like', contentId: bobs, likedAt }]);
+      // The post of bob's she liked, and her own two, each liked since it was created: in the order of the posts' ids.
+      expect(ofType(records, 'like').sort(byContent)).toEqual(
+        [
+          { type: 'like', contentId: first, likedAt: firstAt },
+          { type: 'like', contentId: second, likedAt: secondAt },
+          { type: 'like', contentId: bobs, likedAt },
+        ].sort(byContent),
+      );
       expect(ofType(records, 'commentLike')).toEqual([{ type: 'commentLike', contentId: bobs, commentId: remark.commentId }]);
       expect(ofType(records, 'repost')).toEqual([{ type: 'repost', contentId: bobs, tags: ['forecast', 'weather'], repostedAt }]);
       expect(ofType(records, 'following')).toEqual([{ type: 'following', userId: bob.userId, username: 'bob', followedAt }]);
@@ -259,22 +269,25 @@ for (const target of TARGETS) {
       // Each user's export is of what is theirs: bob's has his post and his message, and none of alice's.
       const bobsRecords = await everything(bob);
       expect(ofType(bobsRecords, 'post').map((r) => r.contentId)).toEqual([bobs]);
-      expect(ofType(bobsRecords, 'post')[0]).toMatchObject({ likes: 1 });
+      // His own like and alice's. His is the one like he gave: of his post, as of when he made it.
+      expect(ofType(bobsRecords, 'post')[0]).toMatchObject({ likes: 2 });
+      expect(ofType(bobsRecords, 'like')).toEqual([{ type: 'like', contentId: bobs, likedAt: secondAt }]);
       expect(ofType(bobsRecords, 'follower')).toEqual([{ type: 'follower', userId: alice.userId, username: 'alice', followedAt }]);
       expect(ofType(bobsRecords, 'sentMessage').map((r) => [r.text, r.mentions])).toEqual([['Hello **@alice**', [{ userId: alice.userId, username: 'alice' }]]]);
       expect(ofType(bobsRecords, 'inbox').map((r) => [r.text, r.mentions])).toEqual([['Hello Bob, ask @carol', [{ userId: carol.userId, username: 'carol' }]]]);
       expect(ofType(bobsRecords, 'comment').map((r) => [r.commentId, r.text])).toEqual([[remark.commentId, 'Did not']]);
-      expect(ofType(bobsRecords, 'like').concat(ofType(bobsRecords, 'commentLike'), ofType(bobsRecords, 'report'), ofType(bobsRecords, 'block'))).toEqual([]);
+      expect(ofType(bobsRecords, 'commentLike').concat(ofType(bobsRecords, 'report'), ofType(bobsRecords, 'block'))).toEqual([]);
       // A user with nothing but an account.
       expect((await everything(dave)).map((r) => r.type)).toEqual(['account', 'apiKey']);
 
-      // A like that is taken back is no longer the user's: the post's, and the comment's. What she did besides is as it was.
+      // A like that is taken back is no longer the user's: the post's, and the comment's. What she did besides is as it was, her likes of her own posts with it.
       ok(await req(alice, 'DELETE', '/like', { contentId: bobs }));
       ok(await req(alice, 'DELETE', '/like', { contentId: bobs, commentId: remark.commentId }));
       const since = await everything(alice);
-      expect(ofType(since, 'like').concat(ofType(since, 'commentLike'))).toEqual([]);
-      expect(since.filter((r) => r.type !== 'apiKey')).toEqual(records.filter((r) => !['like', 'commentLike', 'apiKey'].includes(r.type)));
-      expect(ofType(await everything(bob), 'post')[0]).toMatchObject({ likes: 0 });
+      expect(ofType(since, 'like').map((r) => r.contentId).sort()).toEqual([first, second].sort());
+      expect(ofType(since, 'commentLike')).toEqual([]);
+      expect(since.filter((r) => r.type !== 'apiKey')).toEqual(records.filter((r) => !['commentLike', 'apiKey'].includes(r.type) && !(r.type === 'like' && r.contentId === bobs)));
+      expect(ofType(await everything(bob), 'post')[0]).toMatchObject({ likes: 1 });
     });
 
     it('is the user\'s alone to read: not another user\'s, nor an admin\'s', async () => {
@@ -317,7 +330,8 @@ for (const target of TARGETS) {
       }
 
       const whole = await everything(alice);
-      expect(whole).toHaveLength(2 + 7 + 6 * 3 + 6 + 3);
+      // Each of her posts is there twice: the post, and her like of it, which it has had since it was created.
+      expect(whole).toHaveLength(2 + 7 * 2 + 6 * 3 + 6 + 3);
       expect(ofType(whole, 'comment').map((r) => r.text)).toEqual(['First', 'Second', 'First', 'Second', 'First', 'Second']);
       // Oldest first: the three of the first second, in the order of their ids, then the next three, then the last.
       const exported = ofType(whole, 'post').map((r) => r.contentId as string);

@@ -127,7 +127,7 @@ export interface ContentTable {
   user_id: string;
   /** 1 if the publisher declared the content created with AI, else 0. */
   ai_generated: Generated<number>;
-  /** How many users like the content: its rows of `likes`, counted as they are added and taken away (POST and DELETE /like). */
+  /** How many users like the content: its rows of `likes`, counted as they are added and taken away (POST and DELETE /like). A post written here starts at 1, with its publisher's (see contentWriter's write). */
   like_count: Generated<number>;
   /**
    * When a like of the content was last taken back (DELETE /like), or null if none ever was: how
@@ -401,7 +401,9 @@ export interface TagPairsTable {
 }
 
 /**
- * A user's like of a post: one row per user and post, as a like is given once. Taking it back
+ * A user's like of a post: one row per user and post, as a like is given once. A post's
+ * publisher has one from when the post was created, which the write that creates it makes (see
+ * contentWriter's write); every other is made by POST /like. Taking it back
  * (DELETE /like) deletes the row. `content.like_count` is the running total, and `created_at` is
  * how the compactor finds the content liked since its last run; what lost a like since, it finds
  * by `content.unliked_at`. Likes of comments aren't here: they are in the content store.
@@ -775,7 +777,7 @@ export interface IncentivePeriodsTable {
   network: string | null;
 }
 
-/** What a user's like weighs, for the engagement job, which empties and fills the table on each run: the likes of all of their posts that count. */
+/** What a user's like weighs, for the engagement job, which empties and fills the table on each run: the likes of all of their posts that count, from others than themselves. */
 export interface EngagementInfluenceTable {
   user_id: string;
   likes: number;

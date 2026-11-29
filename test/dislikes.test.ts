@@ -77,10 +77,10 @@ for (const target of TARGETS) {
       expect(await refused(dislike(bob, NO_CONTENT))).toEqual([400, OFF]);
       expect(await kept(contentId)).toEqual([[], 0]);
 
-      // Null, and not 0: a client shows no dislikes at all.
-      expect(await news()).toEqual([[contentId, 0, null]]);
+      // Null, and not 0: a client shows no dislikes at all. Its like is its publisher's, which a post starts with.
+      expect(await news()).toEqual([[contentId, 1, null]]);
       expect(await elsewhere(bob, alice, contentId, 'flooding')).toEqual({ content: null, following: null, profile: null, search: null });
-      expect(ok(await read(contentId, bob))).toMatchObject({ likes: 0, views: 1, dislikes: null });
+      expect(ok(await read(contentId, bob))).toMatchObject({ likes: 1, views: 1, dislikes: null });
 
       // There is none to take back, which is what the answer says.
       expect(await answer(undislike(bob, contentId))).toEqual([200, { contentId, dislikes: null, wasDisliked: false }]);
@@ -95,7 +95,7 @@ for (const target of TARGETS) {
       const second = await post(alice, 'Final score #news');
 
       // From 0, and not null: the server has dislikes, and the post none yet.
-      expect(ok(await read(first))).toMatchObject({ likes: 0, dislikes: 0 });
+      expect(ok(await read(first))).toMatchObject({ likes: 1, dislikes: 0 });
       expect(await elsewhere(bob, alice, first, 'flooding')).toEqual({ content: 0, following: undefined, profile: 0, search: 0 });
 
       // Once for each user: a second one changes nothing, and says so.
@@ -113,11 +113,11 @@ for (const target of TARGETS) {
       expect(await kept(second)).toEqual([[bob.userId, carol.userId].sort(), 2]);
 
       // Read by its id, the post has them at once. Neither it nor they are in a feed until the compactor has run.
-      expect(ok(await read(second))).toMatchObject({ likes: 0, dislikes: 2 });
+      expect(ok(await read(second))).toMatchObject({ likes: 1, dislikes: 2 });
       expect(await news()).toEqual([]);
       await ctx.compact();
       // Dislikes order nothing: the newer post is first, as it would be with none.
-      expect(await news()).toEqual([[second, 0, 2], [first, 0, 0]]);
+      expect(await news()).toEqual([[second, 1, 2], [first, 1, 0]]);
       expect(await elsewhere(bob, alice, second, 'score')).toEqual({ content: 2, following: 2, profile: 2, search: 2 });
       expect(await elsewhere(bob, alice, first, 'flooding')).toEqual({ content: 0, following: 0, profile: 0, search: 0 });
 
@@ -125,22 +125,22 @@ for (const target of TARGETS) {
       const dislikedAt = ctx.clock.now;
       expect(await answer(dislike(dave, first))).toEqual([201, { contentId: first, dislikes: 1, alreadyDisliked: false }]);
       expect(Number((await ctx.db.selectFrom('content').select('disliked_at').where('id', '=', first).executeTakeFirstOrThrow()).disliked_at)).toBe(dislikedAt);
-      expect(await news()).toEqual([[second, 0, 2], [first, 0, 0]]);
+      expect(await news()).toEqual([[second, 1, 2], [first, 1, 0]]);
       expect((await ctx.compact()).tags).toEqual([authorIndex(alice.userId), 'news']);
-      expect(await news()).toEqual([[second, 0, 2], [first, 0, 1]]);
+      expect(await news()).toEqual([[second, 1, 2], [first, 1, 1]]);
       expect((await ctx.compact()).tags).toEqual([]);
 
       // Likes are a count of their own: a user may give both, and neither takes from the other.
-      expect(ok(await like(bob, second), 201)).toEqual({ contentId: second, likes: 1, alreadyLiked: false });
+      expect(ok(await like(bob, second), 201)).toEqual({ contentId: second, likes: 2, alreadyLiked: false });
+      expect(ok(await read(second))).toMatchObject({ likes: 2, dislikes: 2 });
+      expect(ok(await unlike(bob, second))).toEqual({ contentId: second, likes: 1, wasLiked: true });
       expect(ok(await read(second))).toMatchObject({ likes: 1, dislikes: 2 });
-      expect(ok(await unlike(bob, second))).toEqual({ contentId: second, likes: 0, wasLiked: true });
-      expect(ok(await read(second))).toMatchObject({ likes: 0, dislikes: 2 });
       expect(await kept(second)).toEqual([[bob.userId, carol.userId].sort(), 2]);
-      // And likes alone order a feed: the post with one is first, whatever its dislikes.
+      // And likes alone order a feed: the post with one more is first, whatever its dislikes.
       ok(await like(dave, first), 201);
       ok(await dislike(carol, first), 201);
       await ctx.compact();
-      expect(await news()).toEqual([[first, 1, 2], [second, 0, 2]]);
+      expect(await news()).toEqual([[first, 2, 2], [second, 1, 2]]);
     });
 
     it('takes a dislike back once, which the next compactor run writes into the indexes, and lets it be given again', async () => {
@@ -152,7 +152,7 @@ for (const target of TARGETS) {
       for (const u of [bob, carol]) ok(await dislike(u, first), 201);
       ok(await dislike(bob, second), 201);
       await ctx.compact();
-      expect(await news()).toEqual([[second, 0, 1], [first, 0, 2]]);
+      expect(await news()).toEqual([[second, 1, 1], [first, 1, 2]]);
 
       // A user's own, with their key, of a post that is there, and of a post.
       expect((await undislike(bob, NO_CONTENT)).statusCode).toBe(404);
@@ -173,9 +173,9 @@ for (const target of TARGETS) {
       expect(await kept(second)).toEqual([[bob.userId], 1]);
       expect(ok(await read(first)).dislikes).toBe(1);
       // Feeds have the count they had until the compactor has run, and then the new one.
-      expect(await news()).toEqual([[second, 0, 1], [first, 0, 2]]);
+      expect(await news()).toEqual([[second, 1, 1], [first, 1, 2]]);
       expect((await ctx.compact()).tags).toEqual([authorIndex(alice.userId), 'news']);
-      expect(await news()).toEqual([[second, 0, 1], [first, 0, 1]]);
+      expect(await news()).toEqual([[second, 1, 1], [first, 1, 1]]);
       expect((await ctx.compact()).tags).toEqual([]);
 
       // Named in the query, with the credentials in the headers; and the same request twice at once takes the dislike back once.
@@ -183,7 +183,7 @@ for (const target of TARGETS) {
       expect(both.map((res) => [res.statusCode, res.json().dislikes, res.json().wasDisliked]).sort()).toEqual([[200, 0, false], [200, 0, true]]);
       expect(await kept(first)).toEqual([[], 0]);
       await ctx.compact();
-      expect(await news()).toEqual([[second, 0, 1], [first, 0, 0]]);
+      expect(await news()).toEqual([[second, 1, 1], [first, 1, 0]]);
 
       // It can be given again, and is a new dislike.
       expect(await answer(dislike(carol, first))).toEqual([201, { contentId: first, dislikes: 1, alreadyDisliked: false }]);
@@ -207,22 +207,22 @@ for (const target of TARGETS) {
       const contentId = await post(alice, 'Flooding downtown #news');
       for (const u of [bob, carol]) ok(await dislike(u, contentId), 201);
       await ctx.compact();
-      expect(await news()).toEqual([[contentId, 0, 2]]);
+      expect(await news()).toEqual([[contentId, 1, 2]]);
 
       // Off: the index is as it was, and what is read from it says null. So does everything else.
       ctx.config.dislikes = false;
-      expect(await news()).toEqual([[contentId, 0, null]]);
+      expect(await news()).toEqual([[contentId, 1, null]]);
       expect(await elsewhere(bob, alice, contentId, 'flooding')).toEqual({ content: null, following: null, profile: null, search: null });
       expect(await refused(dislike(alice, contentId))).toEqual([400, OFF]);
       // A dislike given while they were on is the user's to take back, and the answer says no more of the count than a read does.
       expect(await answer(undislike(bob, contentId))).toEqual([200, { contentId, dislikes: null, wasDisliked: true }]);
       expect(await kept(contentId)).toEqual([[carol.userId], 1]);
       await ctx.compact();
-      expect(await news()).toEqual([[contentId, 0, null]]);
+      expect(await news()).toEqual([[contentId, 1, null]]);
 
       // On again: the counts are there, as they now are.
       ctx.config.dislikes = true;
-      expect(await news()).toEqual([[contentId, 0, 1]]);
+      expect(await news()).toEqual([[contentId, 1, 1]]);
       expect(await elsewhere(bob, alice, contentId, 'flooding')).toEqual({ content: 1, following: 1, profile: 1, search: 1 });
     });
 
@@ -266,7 +266,7 @@ for (const target of TARGETS) {
       // After the posts they liked.
       expect(bobs.map((r) => r.type)).toEqual(['account', 'apiKey', 'like', 'dislike']);
       // A post's record has its counts, as a read of it does.
-      expect((await records(alice)).filter((r) => r.type === 'post').map((r) => [r.contentId, r.likes, r.dislikes]).sort()).toEqual([[first, 0, 1], [second, 1, 1]].sort());
+      expect((await records(alice)).filter((r) => r.type === 'post').map((r) => [r.contentId, r.likes, r.dislikes]).sort()).toEqual([[first, 1, 1], [second, 2, 1]].sort());
 
       // Theirs while the server has dislikes off too, when a post's own count isn't shown.
       ctx.config.dislikes = false;

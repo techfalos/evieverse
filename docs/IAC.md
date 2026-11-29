@@ -3,11 +3,11 @@
 Each directory under `deploy/terraform/` is a self-contained root module that builds the image from this repo, provisions everything the instance needs, and prints the HTTPS URL when it finishes.
 
 
-| Cloud | Functions                               | One address in front                                                | Compactor                                     | Redis (feed index, hot summaries)        | Content and summaries | Database                           |
-| ----- | --------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------- | --------------------- | ---------------------------------- |
-| AWS   | Lambda (container image), one per group | CloudFront (`*.cloudfront.net`) in front of an API Gateway HTTP API | ECS Fargate service of one task               | ElastiCache for Valkey 8, with a replica | S3                    | RDS PostgreSQL 16 behind RDS Proxy |
-| GCP   | Cloud Run services, one per group       | API Gateway (`*.gateway.dev`)                                       | Cloud Run worker pool of one instance         | Memorystore for Redis 7.2, Standard tier | GCS                   | Cloud SQL PostgreSQL 16            |
-| Azure | Container Apps, one per group           | Front Door (`*.azurefd.net`)                                        | Container App of one replica, with no ingress | Azure Managed Redis, highly available    | Blob Storage          | PostgreSQL Flexible Server 16      |
+| Cloud | Functions                               | One address in front                                                | Compactor                                     | Scheduled jobs                                     | Redis (feed index, hot summaries)        | Content and summaries | Database                           |
+| ----- | --------------------------------------- | ------------------------------------------------------------------- | --------------------------------------------- | -------------------------------------------------- | ---------------------------------------- | --------------------- | ---------------------------------- |
+| AWS   | Lambda (container image), one per group | CloudFront (`*.cloudfront.net`) in front of an API Gateway HTTP API | ECS Fargate service of one task               | ECS Fargate task, started by EventBridge Scheduler | ElastiCache for Valkey 8, with a replica | S3                    | RDS PostgreSQL 16 behind RDS Proxy |
+| GCP   | Cloud Run services, one per group       | API Gateway (`*.gateway.dev`)                                       | Cloud Run worker pool of one instance         | Cloud Run job, started by Cloud Scheduler          | Memorystore for Redis 7.2, Standard tier | GCS                   | Cloud SQL PostgreSQL 16            |
+| Azure | Container Apps, one per group           | Front Door (`*.azurefd.net`)                                        | Container App of one replica, with no ingress | Container Apps job on a schedule                   | Azure Managed Redis, highly available    | Blob Storage          | PostgreSQL Flexible Server 16      |
 
 
 Summaries share the content bucket, under `summaries/`, and so do comments, under `comments/`: one small object each, which is the only place a published comment is kept.
@@ -57,7 +57,7 @@ At the end of `apply`, Terraform prints the instance `url` (for example `https:/
 
 **Settings check and database migrations**
 
-Every `apply` that changes the image, a setting or the admin account first runs one step (a Lambda function on AWS, a job on GCP and Azure), waits for it, and only then updates the functions and the compactor. The step does two things, in this order:
+Every `apply` that changes the image, a setting or the admin account first runs one step (a Lambda function on AWS, a job on GCP and Azure), waits for it, and only then updates the functions, the compactor and the task that runs the [scheduled jobs](#scheduled-jobs). The step does two things, in this order:
 
 1. It checks the settings. It's given the settings the functions are about to get, and starts each route group with them as its function would. A setting the server refuses, such as a misspelt plugin name in `TRUST_OPTIONAL_PLUGINS` or a `TAGGING_MODE=server` with no hashtags, fails the step with the reason.
 2. It runs the migrations, and sets up the [admin account](#the-admin-account).
@@ -178,7 +178,7 @@ Things to know:
 
 ## Deploying a change
 
-Change the setting in `terraform.tfvars`, then apply. A setting is read by each process on its own, so every process that reads it needs the new value: the functions and the compactor. The modules give them all the same settings. [CONFIG.md](CONFIG.md) lists the settings, and [DOCKER.md](DOCKER.md#deploying-a-change) has the same for an instance in Docker.
+Change the setting in `terraform.tfvars`, then apply. A setting is read by each process on its own, so every process that reads it needs the new value: the functions, the compactor and the task that runs the [scheduled jobs](#scheduled-jobs). The modules give them all the same settings. [CONFIG.md](CONFIG.md) lists the settings, and [DOCKER.md](DOCKER.md#deploying-a-change) has the same for an instance in Docker.
 
 A change to a **language or a plugin** is a change to the code. It needs a rebuild, which a Terraform apply does on its own. A change to a setting never needs one.
 
@@ -214,7 +214,7 @@ terraform plan  -var subscription_id=00000000-0000-0000-0000-000000000000 -var l
 terraform apply -var subscription_id=00000000-0000-0000-0000-000000000000 -var location=eastus
 ```
 
-`terraform plan` shows what the apply would change without changing it. For a setting, it should list only the functions and the compactor. To apply exactly the plan you read, in a pipeline or after a review, save it:
+`terraform plan` shows what the apply would change without changing it. For a setting, it should list only the functions, the compactor and the task that runs the scheduled jobs. To apply exactly the plan you read, in a pipeline or after a review, save it:
 
 ```sh
 terraform plan -out=settings.tfplan [the same -var flags]
@@ -228,7 +228,7 @@ What the apply does depends on what you changed:
 
 | You changed                                   | The apply                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `environment` or `secrets`                    | Checks the new settings, and only then updates every function and the compactor with them. If the server refuses one, the apply stops there with the old settings still in use ([below](#when-a-setting-is-refused)). It doesn't rebuild the image, and the migrations have nothing to do. Running instances are replaced by ones with the new settings: a new Lambda configuration, a new Cloud Run revision, a new Container Apps revision. The compactor stops, finishing its pass where it can, and starts again, so there's a moment with none, which the next pass makes up. |
+| `environment` or `secrets`                    | Checks the new settings, and only then updates every function and the compactor with them. If the server refuses one, the apply stops there with the old settings still in use ([below](#when-a-setting-is-refused)). It doesn't rebuild the image, and the migrations have nothing to do. Running instances are replaced by ones with the new settings: a new Lambda configuration, a new Cloud Run revision, a new Container Apps revision. The compactor stops, finishing its pass where it can, and starts again, so there's a moment with none, which the next pass makes up. The scheduled jobs' task is started with the new settings from its next run on. |
 | A language, a plugin, or any file under `src` or `compactor` | Rebuilds the image and pushes it, checks the settings with the new image and runs the migrations, and only then updates the functions and the compactor. If either fails, the apply stops there with the old functions still serving.                                                                                                                                                                                                  |
 | `image`                                       | The same, with the image you name instead of one it builds.                                                                                                                                                                                                                                                                                                                                                                             |
 
@@ -256,11 +256,11 @@ Updating a function doesn't start it, so a setting the server refuses wouldn't s
 - The step's log says which setting, and why, for example "the functions would not start with these settings, so nothing was changed: TRUST_OPTIONAL_PLUGINS names urlhouse, which isn't one of the trust plugins this server was built with…". The step is named after the deployment, `<name>-migrate`: on AWS its log group is `/aws/lambda/<name>-migrate`, and on GCP and Azure it's the job's log.
 - Fix the value and apply again. The step runs again on every apply until it passes.
 
-What the check catches is what stops the server from starting: a value in the wrong format, a name that isn't one (a plugin in `TRUST_OPTIONAL_PLUGINS`, a `CONTENT_SCHEME`, a `DEFAULT_LANGUAGE` with no file), and settings that need each other (`TAGGING_MODE=server` without `TAGGING_SERVER_TAGS`, `urlhaus` without `URLHAUS_AUTH_KEY`, `pdq` without `PDQ_HASH_LIST`, `synthid` without `SYNTHID_API_KEY`). The last three of these fail sooner, in the plan. What it doesn't catch is a value the server starts with but that is wrong: a bucket that doesn't exist, or a key a service refuses, shows when it's used.
+What the check catches is what stops the server from starting: a value in the wrong format, a name that isn't one (a plugin in `TRUST_OPTIONAL_PLUGINS`, a `CONTENT_SCHEME`, a `DEFAULT_LANGUAGE` with no file), and settings that need each other (`TAGGING_MODE=server` without `TAGGING_SERVER_TAGS`, `MONETIZATION_INCENTIVES=true` without its network, currency or pool, `urlhaus` without `URLHAUS_AUTH_KEY`, `pdq` without `PDQ_HASH_LIST`, `synthid` without `SYNTHID_API_KEY`). The last three of these fail sooner, in the plan. What it doesn't catch is a value the server starts with but that is wrong: a bucket that doesn't exist, or a key a service refuses, shows when it's used.
 
 ### Without the Terraform modules
 
-Where you built the cloud setup yourself ([Setting it up yourself](#setting-it-up-yourself)), change the settings where your platform keeps them, so that each API node, function and the compactor starts with them. Most platforms start new instances for a changed setting and retire the old, and the commands below do that:
+Where you built the cloud setup yourself ([Setting it up yourself](#setting-it-up-yourself)), change the settings where your platform keeps them, so that each API node, function, the compactor and the job runner (or the scheduled task that runs the jobs) starts with them. Most platforms start new instances for a changed setting and retire the old, and the commands below do that:
 
 
 | Platform                        | What to change                                       | How                                                                                                                                                                                               |
@@ -623,6 +623,53 @@ The first `apply` of a version that processes videos runs migration `0007_media`
 
 None of this was applied to a live account for this change. The processing itself is covered by the server's tests, with ffmpeg 8; the timings above are estimates, so time a video of the length your users send on your own deployment.
 
+## Scheduled jobs
+
+What the server does by the clock, and not for a request, is a scheduled job. Today there's one: the engagement scores and the payouts of a server that offers [creator incentives](API.md#creator-incentives) (`MONETIZATION_INCENTIVES` in `environment`, with the settings in [CONFIG.md](CONFIG.md#creator-incentives)). Where a server runs in containers, a job runner stays up beside the compactor ([DOCKER.md](DOCKER.md)). Here a schedule starts one instead: each time, a short task runs the jobs that are due and ends (`node dist/jobs.js --once`). It has the compactor's image, `environment` and `secrets`, and reaches the database from inside the network as the compactor does. It takes no requests and has no address, and unlike the compactor it asks nothing of other servers.
+
+
+| Cloud | What runs it                                              | What starts it                                                                        | Its size                |
+| ----- | --------------------------------------------------------- | ------------------------------------------------------------------------------------- | ----------------------- |
+| AWS   | An ECS Fargate task in the private subnets, `<name>-jobs` | EventBridge Scheduler, as a role that may run this task on this cluster, and no other | A quarter CPU, 512 MB   |
+| GCP   | A Cloud Run job, `<name>-jobs`                            | Cloud Scheduler, as a service account that may run this job, and nothing else         | One CPU, 512 MiB        |
+| Azure | A Container Apps job, `<name>-jobs`                       | The job's own schedule                                                                | A quarter CPU, 0.5 GiB  |
+
+
+How it's paced:
+
+- `jobs_schedule` says when the jobs are looked at: every hour by default. On AWS it's an EventBridge Scheduler expression (`"rate(1 hour)"`, `"cron(0 * * * ? *)"`), and on GCP and Azure a cron expression in UTC (`"0 * * * *"`).
+- What is due, and who is doing it, is in the database, so the schedule only has to come round. A run with nothing due ends at once, and so does one on a server with no job turned on. A run that starts while the one before is still working leaves that one's job alone.
+- The engagement job is due once a day, and when a payout interval ends. So the schedule is how long after its end an interval can wait to be closed: up to an hour, by default. A longer one closes intervals later and starts fewer tasks.
+- `jobs_schedule = ""` makes no schedule, for a server that turns no job on. The task is still there to be run by hand ([below](#running-them-by-hand)). With incentives on and no schedule, nothing is scored and no interval closes.
+- A run that fails isn't tried again by the platform: the next one on the schedule runs what was due. The job runner keeps what the job failed with, which an admin reads as `lastError` of [`GET /monetization/incentives`](API.md#where-things-stand), and holds the job back for 10 minutes. It exits with `1`, so the platform shows the run as failed.
+- A run takes as long as the job does: a pass over the server's posts and one over the interval's likes. GCP and Azure give it a day at most, and a Fargate task has no limit. A run that's killed loses nothing: its claim on the job runs out 10 minutes later, and the next run starts the job over.
+- It never brings the database up to date. An `apply` updates it only after the [settings check and the migrations](#deploy), like the functions and the compactor, and a run that finds the schema behind ends with an error that says so.
+- A run reads and writes one statement at a time, so it holds one connection to the database while it works, straight to the database as the compactor's are. On GCP and Azure, where the database's limit is close, count it with the compactor's in the [arithmetic](#scaling-and-the-database).
+
+### Running them by hand
+
+`terraform output jobs` names the task or the job, and its schedule (`null` with none), and on AWS the log group it writes to. `terraform output -raw jobs_command` prints the command that does what the schedule does, once, now:
+
+```sh
+terraform output -raw jobs_command   # then run what it prints
+
+# AWS: a one-off ECS task in the private subnets
+aws ecs run-task --cluster evieverse --task-definition evieverse-jobs --launch-type FARGATE \
+  --network-configuration 'awsvpcConfiguration={subnets=[subnet-...],securityGroups=[sg-...],assignPublicIp=DISABLED}'
+
+# GCP
+gcloud run jobs execute evieverse-jobs --region us-central1 --wait
+
+# Azure
+az containerapp job start --resource-group evieverse-rg --name evieverse-jobs
+```
+
+It runs what is due, so it does nothing while the engagement job isn't. To check that the jobs run at all, ask the instance instead, as an admin: `GET /monetization/incentives` gives when the job last started and finished, when it's next due, and what it last failed with. A `job` that stays `null` there, on a server with incentives on, is a schedule that never started the task, or a task that never reached the database.
+
+The first `apply` of a version that has scheduled jobs runs migration `0023_incentives` (the tables of the job runner and of the incentives, all empty), and adds the task and its schedule: on AWS with the role the schedule runs as, and on GCP with a service account for it and the Cloud Scheduler API turned on (`cloudscheduler.googleapis.com`). It adds them on a server that offers no incentives too, where each run ends at once: set `jobs_schedule = ""` there to have no schedule. Nothing is run by hand.
+
+None of this was applied to a live account for this change: the modules pass `terraform validate`, and the job runner, its claims on a job, and running once and ending are covered by the server's tests. That each cloud's schedule starts the task, with the permissions it's given here, wasn't tried on a live one, so check after the first apply that a run shows up.
+
 ## Scaling and the database
 
 Each group scales on its own, and the feed group holds no database connections. The other three groups do, and the database's connection limit is what bounds them:
@@ -693,6 +740,7 @@ It runs beside the compactor. If the compactor is mid-pass, the rebuild waits fo
 **GCP**
 
 - API Gateway runs in fewer regions than Cloud Run. If yours isn't one of them, set `gateway_region` to the nearest that is.
+- Cloud Scheduler, which starts the [scheduled jobs](#scheduled-jobs), runs in fewer regions too. If yours isn't one of them, set `jobs_scheduler_region` to the nearest that is: the job it starts stays in `region`.
 - The gateway signs in to the services with its own `Authorization` header, and passes the client's on as `X-Forwarded-Authorization`, which the server reads first. Clients send `Authorization: Bearer <apiKey>` as usual.
 - Cloud Run and API Gateway limit request bodies to 32 MiB; larger files use [upload links](#uploads).
 - Memorystore uses `redis_tier` (default `STANDARD_HA`, with a replica in another zone) and `redis_memory_gb` (default 1). Cloud Run reaches it through direct VPC egress, with the AUTH string. Traffic stays inside the VPC unencrypted, because Memorystore's TLS uses a private CA the app doesn't load.
@@ -718,6 +766,8 @@ Without these modules, the server runs on any of each cloud's services below, as
 
 Every setup has all three: the API, one compactor, and a Redis or Valkey that both reach (`REDIS_URL`), since the compactor writes the feed index the API reads. The compactor also needs ffmpeg, which the image has, unless `VIDEO_PROCESSING=false`.
 
+A server that offers [creator incentives](CONFIG.md#creator-incentives) runs its [scheduled jobs](#scheduled-jobs) as well, either way: a job runner that stays up (`node dist/jobs.js`), or a schedule that starts one to run what is due and end (`node dist/jobs.js --once`), as the modules do. It's the same image with the API's settings, `REDIS_URL` among them though it opens no connection to it, and it needs a way to the database and nothing else. It never migrates the database. Any number can run, since a job is one runner's at a time.
+
 With functions, run the step the modules run before you update them, with the settings they're about to get: `node dist/functions/migrate.js` as a job, or the Lambda entry point with `FUNCTION_GROUP=migrate`. It checks that the functions start with those settings, and then migrates the database. Nothing else tells you about a setting the server refuses until requests fail, since updating a function doesn't start it.
 
 For the instance's posts to be reposted on other servers, give it a signing key and its public address (`REPOSTS_SIGNING_KEYS` and `PUBLIC_BASE_URL`, in [CONFIG.md](CONFIG.md#reposts)), and a way out to the internet over `https`, to ask other servers for their keys.
@@ -731,6 +781,7 @@ For the instance's posts to be reposted on other servers, give it a signing key 
 | Redis                 | **ElastiCache for Valkey or Redis OSS**, cluster mode disabled, with a replica: `REDIS_URL=rediss://:<auth token>@<primary endpoint>:6379` | Valkey or Redis on EC2              |
 | API                   | EC2 Auto Scaling or ECS Fargate behind an ALB                                                                                              | EKS                                 |
 | Compactor             | An ECS service of one task running `compactor`                                                                             | The same on EC2 or EKS, as one copy |
+| Scheduled jobs        | An ECS task running `node dist/jobs.js --once`, started by EventBridge Scheduler                                                           | An ECS service of one task running `node dist/jobs.js`; a cron entry on EC2; an EKS CronJob |
 | Database              | RDS PostgreSQL or MySQL                                                                                                                    | Aurora                              |
 
 
@@ -745,6 +796,7 @@ ElastiCache Serverless and MemoryDB only run in cluster mode, so they aren't sup
 | Redis                 | **Memorystore for Redis**, Standard tier, with AUTH: `REDIS_URL=redis://:<auth string>@<host>:6379`                    | Valkey or Redis on Compute Engine                       |
 | API                   | Cloud Run with direct VPC egress, a Managed Instance Group, or GKE, behind a Cloud Load Balancer                       |                                                         |
 | Compactor             | A Cloud Run worker pool of one instance running `compactor`                                            | A GKE Deployment of one replica, or a Compute Engine VM |
+| Scheduled jobs        | A Cloud Run job running `node dist/jobs.js --once`, started by Cloud Scheduler                                         | A GKE CronJob, or a worker pool of one instance running `node dist/jobs.js` |
 | Database              | Cloud SQL for PostgreSQL or MySQL                                                                                      | AlloyDB                                                 |
 
 
@@ -759,6 +811,7 @@ Memorystore for Redis Cluster runs in cluster mode, so it isn't supported.
 | Redis                 | **Azure Managed Redis** with the Enterprise cluster policy: `REDIS_URL=rediss://:<access key>@<host>:10000`                                                                  | Azure Cache for Redis, without clustering |
 | API                   | VM Scale Sets, AKS, or Container Apps behind Front Door or an Application Gateway                                                                                            |                                           |
 | Compactor             | A Container App of one replica, with no ingress, running `compactor`                                                                                         | An AKS Deployment of one replica          |
+| Scheduled jobs        | A Container Apps job on a schedule, running `node dist/jobs.js --once`                                                                                                       | An AKS CronJob, or a Container App of one replica, with no ingress, running `node dist/jobs.js` |
 | Database              | Azure Database for PostgreSQL or MySQL Flexible Server                                                                                                                       |                                           |
 
 

@@ -39,9 +39,9 @@ for (const target of TARGETS) {
       const contentId = await post(alice, 'Flooding downtown #news');
       const other = await post(alice, 'Sunny all week #news');
 
-      // A post starts with none, and a read that carries no credentials leaves it so.
+      // A post starts with none, though it starts with its publisher's like, and a read that carries no credentials leaves it so.
       expect(await counted(contentId)).toEqual([0, null]);
-      expect(ok(await read(contentId))).toMatchObject({ contentId, likes: 0, views: 0, dislikes: null });
+      expect(ok(await read(contentId))).toMatchObject({ contentId, likes: 1, views: 0, dislikes: null });
       expect(await counted(contentId)).toEqual([0, null]);
 
       // A user's read is a view, which the answer already counts. Views, not viewers: the same user again is another.
@@ -72,7 +72,7 @@ for (const target of TARGETS) {
 
       // A like is no view, and a view no like.
       ok(await like(bob, contentId), 201);
-      expect(ok(await read(contentId))).toMatchObject({ likes: 1, views: 4 });
+      expect(ok(await read(contentId))).toMatchObject({ likes: 2, views: 4 });
     });
 
     it("shows a post's views in feeds once the compactor has run, which writes again only the indexes of what was viewed", async () => {
@@ -137,13 +137,13 @@ for (const target of TARGETS) {
       await ctx.compact();
       const record = async (tag: string) => (await feedItems(tag)).map((r) => [r.contentId, r.likes, r.views, r.repost !== undefined]);
       expect(await record('weather')).toEqual([[contentId, 0, 2, true]]);
-      expect(await record('news')).toEqual([[contentId, 1, 2, false]]);
+      expect(await record('news')).toEqual([[contentId, 2, 2, false]]);
 
       // A view since is the post's, under every hashtag it is read under.
       expect(await views(contentId, alice)).toBe(3);
       await ctx.compact();
       expect(await record('weather')).toEqual([[contentId, 0, 3, true]]);
-      expect(await record('news')).toEqual([[contentId, 1, 3, false]]);
+      expect(await record('news')).toEqual([[contentId, 2, 3, false]]);
     });
 
     it('counts no view of content that is withheld from readers, or set for deletion', async () => {

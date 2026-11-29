@@ -256,7 +256,7 @@ for (const target of TARGETS) {
       expect(after.days[1]!.gen).not.toBe(past!.gen);
       const entries = await dayIndex('news', after.days[1]!);
       expect(entries.map((e) => e.contentId)).toEqual([older[0], older[5], older[4]]);
-      expect(entries[0]!.likes).toBe(1);
+      expect(entries[0]!.likes).toBe(2);
     });
 
     it('drops days, and their summaries, older than the retention period', async () => {
@@ -332,7 +332,8 @@ for (const target of TARGETS) {
       expect(await ctx.summaries.getMany([ref])).toEqual([null]);
       expect(await storedSummaries(id, createdAt)).toEqual([]);
       expect(await ctx.hot.exists([summaryKey(ref)])).toEqual([false]);
-      expect(await ctx.db.selectFrom('likes').selectAll().execute()).toEqual([]);
+      // Its likes went with it, its publisher's and bob's: the one left is of the post that is kept.
+      expect(await ctx.db.selectFrom('likes').select(['user_id', 'content_id']).execute()).toEqual([{ user_id: alice.userId, content_id: keep }]);
       expect((await ctx.compact()).deleted).toEqual([]);
     });
 
@@ -371,7 +372,7 @@ for (const target of TARGETS) {
 
       slow.release();
       expect(await runA).toMatchObject({ tags: [authorIndex(alice.userId), 'news'], deleted: [] });
-      expect((await items('news')).map((i) => [i.contentId, i.likes])).toEqual([[id, 1]]);
+      expect((await items('news')).map((i) => [i.contentId, i.likes])).toEqual([[id, 2]]);
       expect((await ctx.compact()).deleted).toEqual([id]);
       expect((await readManifest('news')).days).toEqual([]);
       expect(await contentRow(id)).toBeUndefined();
@@ -1080,7 +1081,7 @@ for (const target of TARGETS) {
       expect((await api.dislike(bob, recent)).statusCode).toBe(201);
       await ctx.compact();
       const counts = async () => ((await getFeed('tags=news&hours=168')).json() as Feed).records.map((r) => [r.contentId, r.likes, r.views, r.dislikes]);
-      expect(await counts()).toEqual([[old, 1, 1, 0], [recent, 0, 1, 1]]);
+      expect(await counts()).toEqual([[old, 2, 1, 0], [recent, 1, 1, 1]]);
 
       // The index as the compactor of the release before wrote it: 25 bytes an entry, under a manifest and a head of version 5.
       const manifest = await readManifest('news');
@@ -1097,7 +1098,7 @@ for (const target of TARGETS) {
       await ctx.hot.set(headKey('news'), JSON.stringify({ ...(await readHead('news')), v: 5, manifest: v5.id }));
 
       // Read as it is: the posts, in their order, with their likes, and none of the counts it doesn't have.
-      expect(await counts()).toEqual([[old, 1, 0, 0], [recent, 0, 0, 0]]);
+      expect(await counts()).toEqual([[old, 2, 0, 0], [recent, 1, 0, 0]]);
 
       // A run that has nothing to do under the hashtag leaves its index. The next that has, for one post of one day, writes every day of it again.
       ctx.clock.now += 1000;
@@ -1109,7 +1110,7 @@ for (const target of TARGETS) {
       expect([(await readHead('news')).v, rebuilt.v]).toEqual([LAYOUT_VERSION, LAYOUT_VERSION]);
       expect(rebuilt.days.map((d) => d.day)).toEqual(manifest.days.map((d) => d.day));
       for (const d of rebuilt.days) expect((await ctx.hot.get(dayKey('news', d.gen)))!.length).toBe(d.count * DAY_ENTRY_BYTES);
-      expect(await counts()).toEqual([[recent, 1, 1, 1], [old, 1, 1, 0]]);
+      expect(await counts()).toEqual([[recent, 2, 1, 1], [old, 2, 1, 0]]);
     });
 
     it('leaves nothing for good of a run killed before it swapped a head', async () => {

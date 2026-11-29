@@ -55,8 +55,8 @@ const Query = z.object({
   /**
    * Which of the window's posts come first. popular: the most liked, whatever their hashtag, in
    * the order of their likes. chronological: the newest, whatever their hashtag. engaged: the
-   * hashtags take turns, each giving its most liked posts, with new posts that have no likes yet
-   * among them (fresh slots), and the posts that match `engagement` at its start and among the
+   * hashtags take turns, each giving its most liked posts, with new posts that have no likes but their
+   * publisher's yet among them (fresh slots), and the posts that match `engagement` at its start and among the
    * rest.
    */
   algorithm: z.enum(FEED_ALGORITHMS).default('popular'),

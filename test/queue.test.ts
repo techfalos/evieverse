@@ -112,7 +112,8 @@ for (const target of TARGETS) {
         commentCount: 0,
         preview: { kind: 'text', text },
         tags: ['news', 'deals'],
-        likes: 0,
+        // Its publisher's, which a post has from when it is created: held or not.
+        likes: 1,
         // Its publisher and an admin read it above, and a read of a post that waits is no view.
         views: 0,
         dislikes: null,
@@ -170,7 +171,7 @@ for (const target of TARGETS) {
           commentCount: 0,
           preview: { kind: 'text', text: updated },
           tags: ['news', 'deals'],
-          likes: 0,
+          likes: 1,
           views: 0,
           dislikes: null,
           moderated: false,
@@ -185,9 +186,9 @@ for (const target of TARGETS) {
       expect((await decide(root, contentId, 'accept')).json().error).toBe(NOT_QUEUED);
       expect((await decide(root, contentId, 'reject')).json().error).toBe(NOT_QUEUED);
       expect(ids((await queue(root)).queue)).toEqual([later]);
-      expect(ok(await like(bob, contentId))).toMatchObject({ likes: 1 });
+      expect(ok(await like(bob, contentId))).toMatchObject({ likes: 2 });
       await ctx.compact();
-      expect((await feedOf('deals')).map((i) => [i.contentId, i.likes])).toEqual([[contentId, 1]]);
+      expect((await feedOf('deals')).map((i) => [i.contentId, i.likes])).toEqual([[contentId, 2]]);
       expect(await queued(ctx)).toEqual([]);
 
       // An admin rejects the other: it is deleted.

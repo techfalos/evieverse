@@ -284,7 +284,8 @@ for (const target of TARGETS) {
       // FEED_AUTHOR_DAY_MAX_POSTS keeps the newest 4.
       const f = await feed(bob);
       expect(ids(f)).toEqual([...posts].reverse().slice(0, 4));
-      expect(f.records.map((r) => r.likes)).toEqual([0, 0, 0, 1]);
+      // Each has its publisher's like, and the oldest of the four bob's too.
+      expect(f.records.map((r) => r.likes)).toEqual([1, 1, 1, 2]);
     });
 
     it('pages a following feed with a cursor, never repeating or skipping a post, while posts arrive and the compactor runs', async () => {
@@ -344,7 +345,7 @@ for (const target of TARGETS) {
       const run = await ctx.compact();
       expect(run.tags).toEqual([authorIndex(alice.userId), 'news', 'sports']);
       expect(run.deleted).toEqual([p1]);
-      expect((await feed(bob)).records.map((r) => [r.contentId, r.preview.text, r.likes])).toEqual([[p3, 'third #news', 1], [p2, 'second, edited #sports', 0]]);
+      expect((await feed(bob)).records.map((r) => [r.contentId, r.preview.text, r.likes])).toEqual([[p3, 'third #news', 2], [p2, 'second, edited #sports', 1]]);
     });
 
     it('reaches back across days, loading only the day indexes a page needs', async () => {

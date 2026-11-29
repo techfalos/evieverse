@@ -105,7 +105,8 @@ for (const target of TARGETS) {
         id: contentId,
         user_id: alice.userId,
         ai_generated: 0,
-        like_count: 0,
+        // Its publisher's like, which it has from the start.
+        like_count: 1,
         unliked_at: null,
         view_count: 0,
         viewed_at: null,

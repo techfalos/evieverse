@@ -129,7 +129,8 @@ for (const target of TARGETS) {
         contentId,
         preview,
         tags: ['news', 'mumbai', 'monsoon'],
-        likes: 0,
+        // Its publisher's, which a post starts with.
+        likes: 1,
         aiGenerated: false,
         // Read from the meta file beside the bytes, not from the database.
         mimeType: 'text/plain',
@@ -591,13 +592,15 @@ for (const target of TARGETS) {
       const alice = await ctx.register('alice');
       const bob = await ctx.register('bob');
       const carol = await ctx.register('carol');
+      const dave = await ctx.register('dave');
       const first = (await storeText(alice, 'first #news')).json().contentId;
       ctx.clock.now += 1000;
       const second = (await storeText(alice, 'second #news')).json().contentId;
 
-      expect((await like(bob, first)).json()).toMatchObject({ likes: 1, alreadyLiked: false });
-      expect((await like(bob, first)).json()).toMatchObject({ likes: 1, alreadyLiked: true });
-      expect((await like(carol, first)).json()).toMatchObject({ likes: 2, alreadyLiked: false });
+      // Beside its publisher's, which a post starts with.
+      expect((await like(bob, first)).json()).toMatchObject({ likes: 2, alreadyLiked: false });
+      expect((await like(bob, first)).json()).toMatchObject({ likes: 2, alreadyLiked: true });
+      expect((await like(carol, first)).json()).toMatchObject({ likes: 3, alreadyLiked: false });
       expect((await ctx.app.inject({ method: 'POST', url: '/like', payload: { ...bob, contentId: '00000000-0000-4000-8000-000000000000' } })).statusCode).toBe(404);
       expect((await ctx.app.inject({ method: 'POST', url: '/like', payload: { userId: bob.userId, apiKey: 'nope', contentId: first } })).statusCode).toBe(401);
 
@@ -606,14 +609,57 @@ for (const target of TARGETS) {
       expect(await news()).toEqual([]);
 
       await ctx.compact();
-      expect(await news()).toEqual([[first, 2], [second, 0]]);
+      expect(await news()).toEqual([[first, 3], [second, 1]]);
       // A like on already-compacted content is picked up by the next run.
-      expect((await like(bob, second)).json()).toMatchObject({ likes: 1 });
-      expect((await like(carol, second)).json()).toMatchObject({ likes: 2 });
-      expect((await like(alice, second)).json()).toMatchObject({ likes: 3 });
+      expect((await like(bob, second)).json()).toMatchObject({ likes: 2 });
+      expect((await like(carol, second)).json()).toMatchObject({ likes: 3 });
+      expect((await like(dave, second)).json()).toMatchObject({ likes: 4 });
+      // Its publisher's own is there already.
+      expect((await like(alice, second)).json()).toMatchObject({ likes: 4, alreadyLiked: true });
       ctx.clock.now += 1000;
       expect((await ctx.compact()).tags).toEqual([authorIndex(alice.userId), 'news']);
-      expect(await news()).toEqual([[second, 3], [first, 2]]);
+      expect(await news()).toEqual([[second, 4], [first, 3]]);
+    });
+
+    it('has a post liked by its publisher from when it is created, which is theirs to take back and to give again', async () => {
+      const alice = await ctx.register('alice');
+      const bob = await ctx.register('bob');
+      const createdAt = ctx.clock.now;
+      const { contentId } = (await storeText(alice, 'first #news')).json();
+      const likes = async () => (await ctx.db.selectFrom('likes').select(['user_id', 'content_id', 'created_at']).orderBy('created_at').execute()).map((r) => [r.user_id, r.content_id, Number(r.created_at)]);
+      const count = async () => (await getContent(contentId)).likes;
+      const news = async () => (await feed('tags=news')).records.map((i) => [i.contentId, i.likes]);
+
+      // The write that made the post made the like: its row, as of the post, and the post's count.
+      expect(await likes()).toEqual([[alice.userId, contentId, createdAt]]);
+      expect(await count()).toBe(1);
+      // So their own like of it is a repeated one, and anyone else's is beside it.
+      ctx.clock.now += 1000;
+      const repeated = await like(alice, contentId);
+      expect([repeated.statusCode, repeated.json()]).toEqual([200, { contentId, likes: 1, alreadyLiked: true }]);
+      const bobs = await like(bob, contentId);
+      expect([bobs.statusCode, bobs.json()]).toEqual([201, { contentId, likes: 2, alreadyLiked: false }]);
+      // Feeds have it once the compactor has run, as they have the post.
+      await ctx.compact();
+      expect(await news()).toEqual([[contentId, 2]]);
+
+      // An update is no new post: it gives no like, to a post that has its publisher's or to one that doesn't.
+      expect((await storeText(alice, 'first, edited #news', { contentId })).statusCode).toBe(200);
+      expect(await likes()).toEqual([[alice.userId, contentId, createdAt], [bob.userId, contentId, createdAt + 1000]]);
+      expect(await count()).toBe(2);
+      // It is theirs to take back, as any like is.
+      expect((await unlike(alice, contentId)).json()).toEqual({ contentId, likes: 1, wasLiked: true });
+      expect((await storeText(alice, 'first, edited again #news', { contentId })).statusCode).toBe(200);
+      expect(await likes()).toEqual([[bob.userId, contentId, createdAt + 1000]]);
+      expect(await count()).toBe(1);
+      await ctx.compact();
+      expect(await news()).toEqual([[contentId, 1]]);
+
+      // And to give again, which is a new like, as anyone's is.
+      ctx.clock.now += 1000;
+      const given = await like(alice, contentId);
+      expect([given.statusCode, given.json()]).toEqual([201, { contentId, likes: 2, alreadyLiked: false }]);
+      expect(await likes()).toEqual([[bob.userId, contentId, createdAt + 1000], [alice.userId, contentId, ctx.clock.now]]);
     });
 
     it('takes a like back once, which the next compactor run writes into the day indexes, and lets it be given again', async () => {
@@ -629,7 +675,8 @@ for (const target of TARGETS) {
       const news = async () => (await feed('tags=news')).records.map((i) => [i.contentId, i.likes]);
       const taken = async (res: Awaited<ReturnType<typeof unlike>>) => [res.statusCode, res.json()];
       const likesOf = async (contentId: string) => (await ctx.db.selectFrom('likes').select('user_id').where('content_id', '=', contentId).execute()).map((r) => r.user_id).sort();
-      expect(await news()).toEqual([[first, 2], [second, 1]]);
+      // Each with its publisher's like too, which a post starts with.
+      expect(await news()).toEqual([[first, 3], [second, 2]]);
 
       // A user's own, with their key, of content that is there.
       expect((await unlike(bob, '00000000-0000-4000-8000-000000000000')).statusCode).toBe(404);
@@ -637,41 +684,41 @@ for (const target of TARGETS) {
       expect((await ctx.app.inject({ method: 'DELETE', url: '/like', payload: { ...bob } })).statusCode).toBe(400);
       expect((await ctx.app.inject({ method: 'DELETE', url: '/like', headers: as(bob) })).statusCode).toBe(400);
       // A like that isn't there is taken back from nobody: nothing changes.
-      expect(await taken(await unlike(alice, first))).toEqual([200, { contentId: first, likes: 2, wasLiked: false }]);
-      expect(await likesOf(first)).toEqual([bob.userId, carol.userId].sort());
+      expect(await taken(await unlike(carol, second))).toEqual([200, { contentId: second, likes: 2, wasLiked: false }]);
+      expect(await likesOf(second)).toEqual([alice.userId, bob.userId].sort());
 
       // Once: the row goes, and the count with it, at once for whoever reads the post.
       ctx.clock.now += 1000;
-      expect(await taken(await unlike(bob, first))).toEqual([200, { contentId: first, likes: 1, wasLiked: true }]);
-      expect(await taken(await unlike(bob, first))).toEqual([200, { contentId: first, likes: 1, wasLiked: false }]);
-      expect(await likesOf(first)).toEqual([carol.userId]);
-      expect(await likesOf(second)).toEqual([bob.userId]);
-      expect((await ctx.app.inject({ method: 'GET', url: `/content/${first}` })).json().likes).toBe(1);
+      expect(await taken(await unlike(bob, first))).toEqual([200, { contentId: first, likes: 2, wasLiked: true }]);
+      expect(await taken(await unlike(bob, first))).toEqual([200, { contentId: first, likes: 2, wasLiked: false }]);
+      expect(await likesOf(first)).toEqual([alice.userId, carol.userId].sort());
+      expect(await likesOf(second)).toEqual([alice.userId, bob.userId].sort());
+      expect((await ctx.app.inject({ method: 'GET', url: `/content/${first}` })).json().likes).toBe(2);
       // Feeds have the count they had until the compactor has run, and then the new one, in the order that makes.
-      expect(await news()).toEqual([[first, 2], [second, 1]]);
+      expect(await news()).toEqual([[first, 3], [second, 2]]);
       expect((await ctx.compact()).tags).toEqual([authorIndex(alice.userId), 'news']);
-      expect(await news()).toEqual([[second, 1], [first, 1]]);
+      expect(await news()).toEqual([[second, 2], [first, 2]]);
       // A run after which nothing was liked, or taken back, writes nothing again.
       expect((await ctx.compact()).tags).toEqual([]);
 
       // Named in the query, with the credentials in the headers; and the same request twice at once takes the like back once.
       const both = await Promise.all([1, 2].map(() => ctx.app.inject({ method: 'DELETE', url: `/like?contentId=${first}`, headers: as(carol) })));
-      expect(both.map((res) => [res.statusCode, res.json().likes, res.json().wasLiked]).sort()).toEqual([[200, 0, false], [200, 0, true]]);
-      expect(await likesOf(first)).toEqual([]);
-      expect((await ctx.db.selectFrom('content').select('like_count').where('id', '=', first).executeTakeFirstOrThrow()).like_count).toBe(0);
+      expect(both.map((res) => [res.statusCode, res.json().likes, res.json().wasLiked]).sort()).toEqual([[200, 1, false], [200, 1, true]]);
+      expect(await likesOf(first)).toEqual([alice.userId]);
+      expect((await ctx.db.selectFrom('content').select('like_count').where('id', '=', first).executeTakeFirstOrThrow()).like_count).toBe(1);
       await ctx.compact();
-      expect(await news()).toEqual([[second, 1], [first, 0]]);
+      expect(await news()).toEqual([[second, 2], [first, 1]]);
 
       // It can be given again, and is a new like.
-      expect((await like(carol, first)).json()).toEqual({ contentId: first, likes: 1, alreadyLiked: false });
-      expect((await like(bob, first)).json()).toEqual({ contentId: first, likes: 2, alreadyLiked: false });
+      expect((await like(carol, first)).json()).toEqual({ contentId: first, likes: 2, alreadyLiked: false });
+      expect((await like(bob, first)).json()).toEqual({ contentId: first, likes: 3, alreadyLiked: false });
       await ctx.compact();
-      expect(await news()).toEqual([[first, 2], [second, 1]]);
+      expect(await news()).toEqual([[first, 3], [second, 2]]);
 
       // Content that is set for deletion is gone to an unlike too: its likes go with it.
       expect((await ctx.app.inject({ method: 'DELETE', url: `/content/${first}`, headers: as(alice) })).statusCode).toBe(202);
       expect(await taken(await unlike(bob, first))).toEqual([404, { error: 'content not found' }]);
-      expect(await likesOf(first)).toEqual([bob.userId, carol.userId].sort());
+      expect(await likesOf(first)).toEqual([alice.userId, bob.userId, carol.userId].sort());
     });
 
     it('lets only the owner set content for deletion, which refuses reads, updates and likes at once and leaves feeds on the next run', async () => {
@@ -737,6 +784,7 @@ for (const target of TARGETS) {
       const alice = await ctx.register('alice');
       const bob = await ctx.register('bob');
       const carol = await ctx.register('carol');
+      const dave = await ctx.register('dave');
       const t0 = ctx.clock.now;
       const post = async (text: string, ageMs: number) => {
         ctx.clock.now = t0 - ageMs;
@@ -749,8 +797,8 @@ for (const target of TARGETS) {
       const threeWeeks = await post('three weeks ago #sports', 21 * DAY);
       await post('unrelated #food', HOUR);
       ctx.clock.now = t0;
-      // The post under #sports is the most liked of all: 3 likes, then 2 and 1 under #news, and the others none.
-      for (const [fan, contentId] of [[bob, popular], [bob, yesterday], [carol, yesterday], [alice, cricket], [bob, cricket], [carol, cricket]] as const) {
+      // The post under #sports is the most liked of all: 3 likes beside its publisher's, which every post starts with, then 2 and 1 under #news, and the others none.
+      for (const [fan, contentId] of [[bob, popular], [bob, yesterday], [carol, yesterday], [dave, cricket], [bob, cricket], [carol, cricket]] as const) {
         await ctx.app.inject({ method: 'POST', url: '/like', payload: { ...fan, contentId } });
       }
       await ctx.compact();
@@ -763,7 +811,7 @@ for (const target of TARGETS) {
       // One list, by likes over the whole window and over both hashtags: neither has a share of the page, and a post
       // with fewer likes never comes before one with more. The post of three weeks ago is outside the window.
       expect(listed(result)).toEqual([[cricket, 'sports'], [yesterday, 'news'], [popular, 'news'], [quiet, 'news']]);
-      expect(result.records.map((i) => i.likes)).toEqual([3, 2, 1, 0]);
+      expect(result.records.map((i) => i.likes)).toEqual([4, 3, 2, 1]);
       expect(result.count).toBe(4);
       expect(result.records[2]).toEqual({
         contentId: popular,
@@ -774,7 +822,7 @@ for (const target of TARGETS) {
         commentCount: 0,
         preview: { kind: 'text', text: 'popular mumbai #news #mumbai' },
         tags: ['news', 'mumbai'],
-        likes: 1,
+        likes: 2,
         // Nobody read it with an account's credentials, and the server has dislikes off.
         views: 0,
         dislikes: null,
@@ -785,7 +833,7 @@ for (const target of TARGETS) {
         listedUnder: 'news',
       });
 
-      // The window alone decides which posts a feed is of. Among those nobody likes, the newest come first.
+      // The window alone decides which posts a feed is of. Among those nobody but their publisher likes, the newest come first.
       const day = await feed('tags=news,sports');
       expect(listed(day)).toEqual([[cricket, 'sports'], [popular, 'news'], [quiet, 'news']]);
       const month = await feed('tags=news,sports&hours=720');

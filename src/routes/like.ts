@@ -82,7 +82,9 @@ export function likeRoutes(app: FastifyInstance, { db, config, content, comments
    * Likes a post, or with `commentId`, a comment on it. A like is idempotent: liking twice
    * succeeds without double-counting. It stays until the user takes it back (DELETE /like).
    *
-   * A post's likes are rows in the database, and its count a column of the post's. A comment's are
+   * A post's likes are rows in the database, and its count a column of the post's. Its publisher's
+   * is there from when the post was created (see contentWriter's write), so their like of their
+   * own post is a repeated one, until they take it back. A comment's are
    * in the content store, as comments are, where the compactor makes them (see CommentStore.addLike):
    * the request commits the like as a write of the comment's post (`pending_writes`), with the
    * user and the comment as its key, so a user's like is there once (see setCommentLike). A like

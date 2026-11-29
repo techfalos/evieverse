@@ -144,7 +144,7 @@ const commentAfter = (after: ExportPosition | null) => (after ? String(after[0])
  *   keys            their API keys, as far as the server has them: when each was made and revoked, and never the key
  *   posts           their posts, oldest first, as GET /content/:contentId gives each to its publisher
  *   comments        their comments, oldest first, with the ones that wait in the moderation queue
- *   likes           the posts they liked
+ *   likes           the posts they liked, their own among them: a post has its publisher's like from when it is created
  *   dislikes        the posts they disliked
  *   commentLikes    the comments they liked
  *   reposts         the posts they reposted, with the hashtags each repost gave

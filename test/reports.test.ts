@@ -91,7 +91,7 @@ for (const target of TARGETS) {
       await ctx.compactor.runOnce();
       expect(ids(await feedOf('news')).sort()).toEqual([a, b, c].sort());
       expect(ok(await req(null, 'GET', `/content/${a}`), 200)).not.toHaveProperty('status');
-      expect(ok(await like(dave, a))).toMatchObject({ likes: 1 });
+      expect(ok(await like(dave, a))).toMatchObject({ likes: 2 });
 
       // Server moderators and admins read the queue, longest reported first, and nobody else.
       expect((await req(null, 'GET', '/moderation/reports')).statusCode).toBe(401);
@@ -109,7 +109,7 @@ for (const target of TARGETS) {
         commentCount: 0,
         preview: { kind: 'text', text },
         tags: ['news'],
-        likes: 1,
+        likes: 2,
         views: 0,
         dislikes: null,
         createdAt: postedAt,

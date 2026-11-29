@@ -137,8 +137,8 @@ for (const target of TARGETS) {
       const res = ok(await repost(bob!, { contentId, tags: ['Weather', '#news'] }), 201);
       expect(res).toEqual({ contentId, tags: ['weather'], removedTags: [{ tag: 'news', reason: 'already_tagged' }], repostedAt: iso(repostedAt) });
 
-      // The request wrote rows, and nothing else: the post is as it was until the compactor has run.
-      expect(await places(contentId)).toEqual([`${authorIndex(bob!.userId)} bob 1`, 'weather bob 1']);
+      // The request wrote rows, and nothing else: the post is as it was until the compactor has run. The likes it had are its publisher's and carol's.
+      expect(await places(contentId)).toEqual([`${authorIndex(bob!.userId)} bob 2`, 'weather bob 2']);
       expect(await queued(ctx)).toEqual([authorIndex(bob!.userId), 'weather'].map((tag) => `${contentId} ${tag}`).sort());
       expect((await content(contentId)).tags).toEqual(['news']);
       expect(await feedOf('weather')).toEqual([]);
@@ -150,12 +150,12 @@ for (const target of TARGETS) {
       expect(await content(contentId)).toMatchObject({
         publisher: { userId: alice!.userId, username: 'alice' },
         tags: ['news', 'weather'],
-        likes: 1,
+        likes: 2,
         createdAt: iso(postedAt),
         reposts: [{ by: { userId: bob!.userId, username: 'bob' }, tags: ['weather'], at: iso(repostedAt) }],
       });
 
-      // Under the hashtag the repost gave it, it is a post of the repost's time, with no likes yet.
+      // Under the hashtag the repost gave it, it is a post of the repost's time, with no likes yet: its publisher's is from before, like carol's.
       const [reposted, ...others] = await feedOf('weather');
       expect(others).toEqual([]);
       expect(reposted).toMatchObject({
@@ -170,7 +170,7 @@ for (const target of TARGETS) {
       // Under its own, it is where it was: two days old, out of a day's feed, with all its likes.
       expect(await feedOf('news')).toEqual([]);
       const [own] = (await feed('tags=news&hours=72')).records;
-      expect(own).toMatchObject({ contentId, likes: 1, tags: ['news', 'weather'] });
+      expect(own).toMatchObject({ contentId, likes: 2, tags: ['news', 'weather'] });
       expect(own).not.toHaveProperty('repost');
       // A feed of both returns it once.
       expect((await feed('tags=news,weather&hours=72')).records.map((r) => r.contentId)).toEqual([contentId]);
@@ -179,22 +179,28 @@ for (const target of TARGETS) {
       ok(await like(dave!, contentId), 201);
       await ctx.compact();
       expect((await feedOf('weather'))[0]).toMatchObject({ likes: 1, repost: { at: iso(repostedAt) } });
-      expect((await feed('tags=news&hours=72')).records[0]).toMatchObject({ likes: 2 });
-      expect((await content(contentId)).likes).toBe(2);
+      expect((await feed('tags=news&hours=72')).records[0]).toMatchObject({ likes: 3 });
+      expect((await content(contentId)).likes).toBe(3);
 
       // A like from before the repost that is taken back was never the entry's: the post loses it, and the entry's count stays.
-      expect(ok(await unlike(carol!, contentId))).toEqual({ contentId, likes: 1, wasLiked: true });
-      expect(await places(contentId)).toEqual([`${authorIndex(bob!.userId)} bob 0`, 'weather bob 0']);
+      expect(ok(await unlike(carol!, contentId))).toEqual({ contentId, likes: 2, wasLiked: true });
+      expect(await places(contentId)).toEqual([`${authorIndex(bob!.userId)} bob 1`, 'weather bob 1']);
       await ctx.compact();
       expect((await feedOf('weather'))[0]).toMatchObject({ likes: 1, repost: { at: iso(repostedAt) } });
-      expect((await feed('tags=news&hours=72')).records[0]).toMatchObject({ likes: 1 });
+      expect((await feed('tags=news&hours=72')).records[0]).toMatchObject({ likes: 2 });
       // One from since the repost is the entry's to lose, with the post.
-      expect(ok(await unlike(dave!, contentId))).toEqual({ contentId, likes: 0, wasLiked: true });
+      expect(ok(await unlike(dave!, contentId))).toEqual({ contentId, likes: 1, wasLiked: true });
+      expect(await places(contentId)).toEqual([`${authorIndex(bob!.userId)} bob 1`, 'weather bob 1']);
+      await ctx.compact();
+      expect((await feedOf('weather'))[0]).toMatchObject({ likes: 0, repost: { at: iso(repostedAt) } });
+      expect((await feed('tags=news&hours=72')).records[0]).toMatchObject({ likes: 1 });
+      expect((await content(contentId)).likes).toBe(1);
+      // The publisher's own, which the post had from when it was created, is from before the repost too.
+      expect(ok(await unlike(alice!, contentId))).toEqual({ contentId, likes: 0, wasLiked: true });
       expect(await places(contentId)).toEqual([`${authorIndex(bob!.userId)} bob 0`, 'weather bob 0']);
       await ctx.compact();
       expect((await feedOf('weather'))[0]).toMatchObject({ likes: 0, repost: { at: iso(repostedAt) } });
       expect((await feed('tags=news&hours=72')).records[0]).toMatchObject({ likes: 0 });
-      expect((await content(contentId)).likes).toBe(0);
 
       // Its summary is kept under the day it was posted and the day it was reposted, which is where each entry looks for it.
       expect(await summaryDays(contentId)).toEqual([utcDay(postedAt), utcDay(repostedAt)]);
@@ -391,7 +397,7 @@ for (const target of TARGETS) {
         { tag: 'rain', decision: 'removed', moderator_id: null },
       ]);
       await ctx.compact();
-      expect(await places(contentId)).toEqual([`${authorIndex(bob!.userId)} bob 0`, 'weather bob 0']);
+      expect(await places(contentId)).toEqual([`${authorIndex(bob!.userId)} bob 1`, 'weather bob 1']);
       expect((await content(contentId)).tags).toEqual(['local', 'weather']);
       expect((await content(contentId)).reposts).toEqual([{ by: { userId: bob!.userId, username: 'bob' }, tags: ['weather'], at: expect.any(String) }]);
       // Neither an update nor another repost gets it back.
@@ -439,7 +445,7 @@ for (const target of TARGETS) {
       expect(await feedOf('local')).toEqual([]);
       expect((await content(contentId)).tags).toEqual(['news']);
       // The repost itself stays: bob's followers still have it. It gave the post no hashtag it still has.
-      expect(await places(contentId)).toEqual([`${authorIndex(bob!.userId)} bob 0`]);
+      expect(await places(contentId)).toEqual([`${authorIndex(bob!.userId)} bob 1`]);
       expect((await content(contentId)).reposts).toEqual([{ by: { userId: bob!.userId, username: 'bob' }, tags: [], at: expect.any(String) }]);
       expect(ids(await following(dave!))).toEqual([contentId]);
       // And the removal stays: no repost gives the hashtag back.
@@ -478,7 +484,7 @@ for (const target of TARGETS) {
       await ctx.compact();
       expect(await ctx.db.selectFrom('users').select('id').where('id', '=', bob!.userId).execute()).toEqual([]);
       // The hashtag he gave the post is the post's: it stays, with nobody named for it.
-      expect(await places(second)).toEqual(['weather - 0']);
+      expect(await places(second)).toEqual(['weather - 1']);
       expect(ids(await feedOf('weather'))).toEqual([second]);
       expect((await content(second)).reposts).toEqual([{ tags: ['weather'], at: iso(repostedAt) }]);
       // Whoever follows someone else who reposts it sees that repost, and not his.
@@ -523,7 +529,7 @@ for (const target of TARGETS) {
 
       expect(ok(await req(mod!, 'DELETE', bobs))).toEqual({ contentId, userId: bob!.userId, status: 'removed', tags: ['rain', 'weather'], repostedAt: iso(bobsAt) });
       // The request deleted the repost's rows, and wrote nothing else: it is no repost from then on, and bob is told.
-      expect(await places(contentId)).toEqual([`${authorIndex(carol!.userId)} carol 1`, 'storms carol 1']);
+      expect(await places(contentId)).toEqual([`${authorIndex(carol!.userId)} carol 2`, 'storms carol 2']);
       expect((await content(contentId)).reposts).toEqual([{ by: { userId: carol!.userId, username: 'carol' }, tags: ['storms'], at: iso(carolsAt) }]);
       expect(refused(await req(mod!, 'DELETE', bobs))).toEqual([404, NOT_REPOSTED]);
       expect(await inbox(bob!)).toMatchObject([{ kind: 'repost_removed', contentId, excerpt: 'Flooding downtown #news', text: 'A moderator removed your repost of a post from this server.' }]);
@@ -537,9 +543,9 @@ for (const target of TARGETS) {
       expect(await feedOf('rain')).toEqual([]);
       expect(await following(erin!)).toEqual([]);
       // The post stays as its publisher and the other repost made it, with its likes.
-      expect(await content(contentId)).toMatchObject({ publisher: { userId: alice!.userId, username: 'alice' }, tags: ['news', 'storms'], likes: 1 });
+      expect(await content(contentId)).toMatchObject({ publisher: { userId: alice!.userId, username: 'alice' }, tags: ['news', 'storms'], likes: 2 });
       expect((await feedOf('storms'))[0]).toMatchObject({ contentId, tags: ['news', 'storms'], repost: { at: iso(carolsAt) } });
-      expect((await feed('tags=news&hours=336')).records[0]).toMatchObject({ contentId, tags: ['news', 'storms'], likes: 1 });
+      expect((await feed('tags=news&hours=336')).records[0]).toMatchObject({ contentId, tags: ['news', 'storms'], likes: 2 });
       // Its summary is under the days it is still found by, and the removal is done with.
       expect(await summaryDays(contentId)).toEqual([utcDay(postedAt), utcDay(carolsAt)]);
       expect(await removals()).toEqual([]);
@@ -558,7 +564,7 @@ for (const target of TARGETS) {
       expect(await feedOf('weather')).toEqual([]);
       expect(await following(erin!)).toEqual([]);
       expect((await content(contentId)).tags).toEqual(['news', 'storms']);
-      expect(await places(contentId)).toEqual([`${authorIndex(carol!.userId)} carol 1`, 'storms carol 1']);
+      expect(await places(contentId)).toEqual([`${authorIndex(carol!.userId)} carol 2`, 'storms carol 2']);
     });
 
     it('takes the hashtags of a removed repost off a post whatever was written of the post around the removal', async () => {
@@ -750,6 +756,8 @@ for (const target of TARGETS) {
       const raw = await req(null, 'GET', `/content/${contentId}/raw`);
       expect([raw.statusCode, raw.headers.location]).toEqual([302, `${address}/raw`]);
       expect(await ctx.db.selectFrom('content').select(['id', 'user_id']).execute()).toEqual([{ id: contentId, user_id: bob!.userId }]);
+      // His content, and not his post: it starts with no like of his, as a post written here does of its publisher's.
+      expect(await ctx.db.selectFrom('likes').selectAll().execute()).toEqual([]);
 
       // An original has one entry here, however its address is written: the next to repost it gives that entry hashtags.
       ctx.clock.now += HOUR;

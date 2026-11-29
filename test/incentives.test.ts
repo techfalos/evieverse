@@ -409,10 +409,12 @@ for (const target of TARGETS) {
       const starts = Date.UTC(2026, 10, 8);
       const ends = starts + 7 * DAY;
       const carols = await post(carol, 'Harbour at dawn #news');
-      // la and lb count: lc is the third of their month, and the least. The others are worth nothing, and she is not her own liker.
-      await liked(carols, la, lb, lc, f1, ld, le, carol);
+      // la and lb count: lc is the third of their month, and the least. The others are worth nothing, and she is not her own liker,
+      // though her post has her like, as every post has its publisher's from when it is created.
+      expect(await ctx.db.selectFrom('likes').select('created_at').where('content_id', '=', carols).where('user_id', '=', carol.userId).execute()).toEqual([{ created_at: ctx.clock.now }]);
+      await liked(carols, la, lb, lc, f1, f2, ld, le);
       const daves = await post(dave, 'Harbour at dusk #news');
-      // carol's seven likes count once: her account is in its first month. lb took the like back.
+      // carol's seven likes from others count once: her account is in its first month. Her own, the eighth her post has, adds nothing to them. lb took the like back.
       await liked(daves, la, lc, carol, lb);
       ok(await unlike(lb, daves));
       await liked(await post(erin, 'Harbour by a model #news', { aiGenerated: true }), la, lb);

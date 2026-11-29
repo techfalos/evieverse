@@ -24,7 +24,7 @@ import type { Job, JobRun } from './scheduler.types.js';
  * of which takes from scores already counted. So a run reads what there is now:
  *
  *   1. what every user's like weighs (`engagement_influence`): the likes of all of their own
- *      posts that count. One walk of the posts, by their authors
+ *      posts that count, from others than themselves. One walk of the posts, by their authors
  *   2. who liked whose posts in the period (`engagement_likers`): one walk of the period's likes,
  *      in the order they were given, which the index on when a like was given serves
  *   3. each creator's score, from their likers and what each weighs, a page of them at a time
@@ -72,6 +72,13 @@ const ROWS_PER_WRITE = 200;
  */
 const COUNTS = sql<boolean>`(content.origin_hash is null and content.ai_generated = 0 and content.delete_requested_at is null and content.origin_gone_at is null and not exists (select 1 from moderation_queue where moderation_queue.content_id = content.id))`;
 
+/**
+ * The likes a row of `content` has from others than its author, as a number of it: its count,
+ * less the author's own like if they have one there. Every post is liked by its author from the
+ * start (see contentWriter's write), which says nothing of what others think of it.
+ */
+const LIKES_FROM_OTHERS = sql<number>`(case when content.like_count > 0 and exists (select 1 from likes where likes.content_id = content.id and likes.user_id = content.user_id) then content.like_count - 1 else content.like_count end)`;
+
 /** What the job needs: the database, the settings and the clock. */
 type EngagementDeps = Pick<AppDeps, 'db' | 'config'>;
 
@@ -112,7 +119,12 @@ export function engagementJob({ db, config }: EngagementDeps): Job {
     }
   }
 
-  /** Step 1: fills `engagement_influence` with what every user's like weighs, for the users in good standing whose posts that count have any likes. */
+  /**
+   * Step 1: fills `engagement_influence` with what every user's like weighs, for the users in
+   * good standing whose posts that count have any likes from others. A user's like of their own
+   * post weighs nothing (see LIKES_FROM_OTHERS): it is looked up by the primary key of `likes`,
+   * once for each post that has a like.
+   */
   async function weighLikers(run: JobRun): Promise<void> {
     await db.deleteFrom('engagement_influence').execute();
     for (let after = ''; ; ) {
@@ -121,13 +133,13 @@ export function engagementJob({ db, config }: EngagementDeps): Job {
       const users = await db
         .selectFrom('content')
         .innerJoin('users', 'users.id', 'content.user_id')
-        .select((eb) => ['content.user_id', eb.fn.sum('content.like_count').as('likes'), eb.fn.min('users.created_at').as('created_at')])
+        .select((eb) => ['content.user_id', eb.fn.sum(LIKES_FROM_OTHERS).as('likes'), eb.fn.min('users.created_at').as('created_at')])
         .where(COUNTS)
         .where('users.banned_at', 'is', null)
         .where('users.deleted_at', 'is', null)
         .where('content.user_id', '>', after)
         .groupBy('content.user_id')
-        .having((eb) => eb(eb.fn.sum('content.like_count'), '>', 0))
+        .having((eb) => eb(eb.fn.sum(LIKES_FROM_OTHERS), '>', 0))
         .orderBy('content.user_id')
         .limit(INFLUENCE_USERS)
         .execute();

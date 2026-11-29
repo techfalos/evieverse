@@ -58,7 +58,7 @@ export interface EngagedBoundary {
 export interface FreshOptions {
   /** One in every `every` picks per tag (the 2nd, then every `every`th after) comes from the fresh pool. */
   every: number;
-  /** Records with at most this many likes are eligible. */
+  /** Records with at most this many likes are eligible, beside the like a post starts with, which is its publisher's (see isFresh of src/feed/plan.ts). */
   maxLikes: number;
   /** Only the newest `pool` eligible records per tag are eligible; `seed` decides the order they're picked in. */
   pool: number;

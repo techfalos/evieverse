@@ -80,7 +80,16 @@ Every Evieverse instance serves the same HTTP API.
 | [`GET /monetization/ads/:adId`](#keeping-the-ads) | Admins | One ad. |
 | [`PATCH /monetization/ads/:adId`](#keeping-the-ads) | Admins | Changes an ad. |
 | [`DELETE /monetization/ads/:adId`](#keeping-the-ads) | Admins | Deletes an ad, and its image. |
-| [`GET /rules`](#get-rules) | Anyone | The server's rules, its minimum age, what it says of content made with generative AI, what it does with post titles, the types of post it takes, whether it marks its ads "Sponsored", how many posts it has, what it says of privacy, the email address to write to for support, and its modification disclosure: whether it runs a release of Evieverse or a modified version. |
+| [`PUT /users/:userId/payout-address`](#a-creators-payout-address) | The user, on an instance that offers [creator incentives](#creator-incentives) | Sets the public address the user is paid the instance's incentives at. |
+| [`GET /users/:userId/payout-address`](#a-creators-payout-address) | The user, or an admin | The user's payout address. |
+| [`DELETE /users/:userId/payout-address`](#a-creators-payout-address) | The user | Removes the user's payout address. |
+| [`GET /monetization/incentives`](#keeping-the-incentives) | Admins | What the instance offers its creators, the payout period that's open, how the job that scores it is doing, and how many payouts wait to be paid. |
+| [`GET /monetization/incentives/periods`](#keeping-the-incentives) | Admins | The payout periods, newest first, a page at a time. |
+| [`GET /monetization/incentives/periods/:periodId/scores`](#keeping-the-incentives) | Admins | A period's engagement scores, highest first, a page at a time. |
+| [`GET /monetization/incentives/periods/:periodId/payouts`](#keeping-the-incentives) | Admins | A period's payouts: who is owed what, and the address to pay it to. |
+| [`POST /monetization/incentives/payouts/:payoutId/paid`](#keeping-the-incentives) | Admins | Records that a payout was paid, with the id of the transaction that paid it. |
+| [`POST /monetization/incentives/payouts/:payoutId/void`](#keeping-the-incentives) | Admins | Voids a payout that's pending. |
+| [`GET /rules`](#get-rules) | Anyone | The server's rules, its minimum age, what it says of content made with generative AI, what it does with post titles, the types of post it takes, whether it marks its ads "Sponsored", what it offers its creators, how many posts it has, what it says of privacy, the email address to write to for support, and its modification disclosure: whether it runs a release of Evieverse or a modified version. |
 | [`POST /rules`](#keeping-the-rules) | Admins | Adds a rule. |
 | [`PATCH /rules/:ruleId`](#keeping-the-rules) | Admins | Changes a rule's text, or its place among the others. |
 | [`DELETE /rules/:ruleId`](#keeping-the-rules) | Admins | Removes a rule. |
@@ -418,6 +427,7 @@ From the response on, as far as anyone can tell the account is gone, whichever i
 - Its keys stop working (`401`), and it isn't a user to look up (`404`), follow, message, block, ban or appoint to a role. Its [profile](#a-users-profile) goes with it: its avatar and the list of its posts are `404` too.
 - Its posts are `404`, and leave every feed on the compactor's next run.
 - Its follows, in both directions, its blocks, its mutes, its reports and its roles (admin, server moderator and hashtag moderator) are removed.
+- Its [payout address](#a-creators-payout-address) is removed, and a payout of the instance's [creator incentives](#creator-incentives) that it was still owed is void: nobody is paid for an account that's gone. A payout that was paid already stays as it was recorded.
 - A message it sent stays in the inbox it was sent to, with `from: null`. A [comment](#comments) it wrote stays, with an empty `username`, as a comment does whose author is gone.
 - Its username stays taken until the account is gone for good: at once with no posts, otherwise when its last post is removed. Then anyone can register it.
 
@@ -457,7 +467,7 @@ Every record says what it is in `type`. They come in this order, each kind in an
 | `apiKey` | Each API key the account has had. Never the key. | `keyId`, `createdAt`, `revokedAt` |
 | `post` | Each of the user's posts, oldest first, as [`GET /content/:contentId`](#get-contentcontentid) gives it to its publisher. Posts that wait in the moderation queue are there, with their `status`; posts set for deletion aren't. | `contentId`, `title` (on a post that has a [title](#titles)), `preview`, `text`, `mentions`, `tags`, `mimeType`, `comments`, `size`, `images`, `likes`, `views`, `dislikes` (`null` on an instance that has [dislikes](#post-dislike) off), `aiGenerated`, `contentUrl`, `createdAt`, `updatedAt`, and `origin` on a repost of a post on another server |
 | `comment` | Each [comment](#comments) the user wrote, oldest first, with the ones that wait in the moderation queue (`status: "pending_review"`). | `commentId`, `contentId`, `parentId`, `text`, `mentions`, `aiGenerated`, `media`, `createdAt`, `editedAt`. Not its likes or its replies, which are what others did. |
-| `like` | Each post the user liked. | `contentId`, `likedAt` |
+| `like` | Each post the user liked, their own among them: a post has its publisher's like from when it was created ([`POST /store`](#post-store)), with that time as its `likedAt`. | `contentId`, `likedAt` |
 | `dislike` | Each post the user [disliked](#post-dislike). They're listed whether the instance has dislikes on now or not: one given while it had them is kept. | `contentId`, `dislikedAt` |
 | `commentLike` | Each comment the user liked. When isn't kept. | `contentId`, `commentId` |
 | `repost` | Each post the user [reposted](#post-repost), with the hashtags the repost gave it. | `contentId`, `tags`, `repostedAt` |
@@ -469,6 +479,8 @@ Every record says what it is in `type`. They come in this order, each kind in an
 | `report` | Each post and each comment they [reported](#post-report), with what they said. Not what the moderators decided. | `contentId`, `commentId` for a comment, `reason`, `reportedAt` |
 | `inbox` | Everything in their [inbox](#inbox), oldest first: each item as the inbox's own list gives it, with its `text` in the user's language. | `messageId`, `kind`, and the rest of the item |
 | `sentMessage` | Each [message](#post-messages) they sent, as far as its recipient still has it: one the recipient deleted, or that is older than an inbox keeps messages, is gone. | `messageId`, `to` (`{ userId, username }`, or `null` once the recipient's account is gone), `text`, `mentions` (the users the text [mentions](#mentions), where it mentions any), `sentAt` |
+| `payoutAddress` | Where the user asked to be paid the instance's [creator incentives](#creator-incentives), once, if they have an [address](#a-creators-payout-address) set. It's there whether the instance offers incentives now or not. | `network`, `address`, `setAt` (when they set one, having none), `updatedAt` (when they last changed it) |
+| `payout` | Each payout of those incentives the instance owed the user, oldest first, with what became of it. Not the engagement score it was owed for, nor the user's place among the creators, which only admins read. | `payoutId`, `periodStartsAt`, `periodEndsAt`, `amount`, `currency`, `network`, `address` (where it was to be paid), `status` (`pending`, `paid` or `void`), `txId` (the transaction an admin recorded as paying it, or `null`), `settledAt` (when it was recorded as paid, or voided, or `null`), `createdAt` |
 
 What to know about it:
 
@@ -476,7 +488,7 @@ What to know about it:
 - It isn't a snapshot. Each page reads what is there when it's asked for, while the account is in use. What is there throughout is in the export exactly once. What is written or deleted meanwhile is in it or not, by where the export had got to.
 - A new post or an edit is in it at once. A comment the user just sent, and a like of a comment, are in it after the [compactor](APP.md#8-the-compactor)'s next run, which is seconds. A like that was [taken back](#delete-like) isn't in it: a post's at once, and a comment's after that run. Nor is a dislike that was [taken back](#delete-dislike), at once.
 - Which posts the user viewed isn't in it, because it isn't kept: a [view](#views) adds to the post's count, and leaves nothing of who it was. Reading the export is no view of the posts in it.
-- What it leaves out: what moderators hold about the user and don't tell them (why they were banned, what was decided about their reports), what the user did as a moderator or an admin (decisions, blocked words, rules, ads), the operator's logs, counts that are kept for minutes (limits), and a file that was uploaded and never posted.
+- What it leaves out: what moderators hold about the user and don't tell them (why they were banned, what was decided about their reports), what the user did as a moderator or an admin (decisions, blocked words, rules, ads, payouts they recorded), the user's [engagement scores](#engagement-scores), which the instance shows its admins alone, the operator's logs, counts that are kept for minutes (limits), and a file that was uploaded and never posted.
 - Reading it changes nothing, so it leaves no record in the [audit log](IAC.md#audit-log). The server's own log has a line when an export is started.
 
 | Status | What happened |
@@ -572,6 +584,12 @@ An update is in feeds the same way, after the compactor's next run. Until then f
 The response is `201` for new content and `200` for an update, with `{ contentId, tags, preview, aiGenerated, comments }`, plus `title` when the post has a [title](#titles), `removedTags` when moderation dropped some of the post's hashtags, `mentions` when its text or caption [mentions](#mentions) users, and `processing: true` when its video is yet to be [processed](#videos). An update that changes nothing (the same title, AI flag, comments flag and hashtags as the content has, and the same text or URL, or the same caption and file) stores nothing, and returns `{ contentId, unchanged: true }`, with `status: "pending_review"` for content that waits in the moderation queue. A file is the content's if its bytes as stored are the same, which the server tells by their SHA-256: for an image, that's the image without its metadata, so the same picture sent with other metadata is the same file. An album is unchanged when it has the same images in the same order: the same ones in another order, or with one more or one fewer, is an update. So is an image whose [alt text](#alt-text) is another, or gone. A video is the content's if it's the file the post was last sent, as it was sent. A video or audio file sent with an upload link (`uploadId`) isn't compared, and is stored again whenever it's sent; a video that turns out to be the one the post has isn't processed again.
 
 A post held in the [moderation queue](#the-moderation-queue) is answered `202` instead, with `status: "pending_review"` beside the same fields. It's stored (steps 3 and 4), but nothing is queued for the feed index, so it's in no feed until a server moderator or an admin accepts it. A held update of published content is `404` by its id at once, to everyone but those who can read it in the queue. Feeds stop returning it after the compactor's next run, which erases the content's summary, which they render from.
+
+A new post is liked by its publisher from the moment it's created: it starts with `likes: 1`, and the like is theirs, as if they had sent [`POST /like`](#post-like).
+- They can [take it back](#delete-like), and give it again, like any other like, and it's among the likes of their [export](#get-usersuseridexport).
+- A post held in the moderation queue has it too.
+- An update gives none: a publisher who took their like back isn't made to like the post again by editing it. Posts stored before the instance gave a post its publisher's like have none of it either.
+- The instance's entry for a [post on another server](#a-post-on-another-server) starts with no likes: it's the reposter's content, and somebody else's post.
 
 ```bash
 curl -X POST localhost:3000/store -H "Authorization: Bearer $KEY" -H "X-User-Id: $USER_ID" \
@@ -1136,6 +1154,8 @@ What is signed is the payload's part exactly as it's written, in base64url, afte
 
 Each user can like a piece of content once, and the like stays until they take it back ([`DELETE /like`](#delete-like)). Returns `{ contentId, likes, alreadyLiked }`: `201` for a first like, and `200` with `alreadyLiked: true` for a repeated one, which doesn't count twice. Likes show up in feeds after the next compactor run. Content set for deletion, or waiting in the [moderation queue](#the-moderation-queue), can't be liked (`404`). A [banned](#bans) user is refused (`403`), for content they liked before the ban too: that like stays, until they take it back.
 
+A post's publisher has liked it since it was created ([`POST /store`](#post-store)). So their own request is answered `200` with `alreadyLiked: true`, unless they took that like back, and the first like anyone else gives the post makes its `likes` 2.
+
 **Liking a comment.** With `commentId` as well, the like is of that [comment](#comments) on the post, not of the post:
 
 ```json
@@ -1462,7 +1482,7 @@ Who can read the two lists:
 ## Inbox
 
 Every user has an inbox, which only they can read. Two things arrive in it:
-- Notices from the server, when a moderator or an admin does something to one of the user's posts or comments, or mutes them on a hashtag, when they're made a moderator of a hashtag or are one no more, when they're [barred from claiming hashtags](#barring-a-user-from-claiming) or can claim them again, and when a post or a comment [mentions](#mentions) them. Admins and server moderators also get one when a user claims a hashtag, and an admin when the server finds an image or a video of known child sexual abuse material ([below](#notices)).
+- Notices from the server, when a moderator or an admin does something to one of the user's posts or comments, or mutes them on a hashtag, when they're made a moderator of a hashtag or are one no more, when they're [barred from claiming hashtags](#barring-a-user-from-claiming) or can claim them again, when their [payout address](#a-creators-payout-address) changes or a payout to them is recorded, and when a post or a comment [mentions](#mentions) them. Admins and server moderators also get one when a user claims a hashtag, and an admin when the server finds an image or a video of known child sexual abuse material ([below](#notices)).
 - Messages from other users, unless the user turned those off or blocked the sender.
 
 ### Reading the inbox
@@ -1496,7 +1516,7 @@ A path naming another user's inbox gets `403`, for admins too. Messages and noti
 
 ### Notices
 
-A notice has no `from`, except the notice of a [mention](#mentions): its `from` is who wrote the post or the comment, as a message's is who sent it, and `null` once their account is gone. Its `kind` says what happened, `text` says it in the reader's [language](#get-languages), and it names the post (`contentId`) and hashtag (`tag`) it's about, where there is one. `excerpt` is the start of the post, at most 200 characters (its text or caption without its [formatting](TEXT_EDITORS.md), or a link's URL), so the publisher can tell which post it was once it's gone. A notice about a comment names the post the comment is on, and its `excerpt` is the start of the comment instead. The last two kinds of the table quote nothing, and have `details` in place of an `excerpt` ([below](#an-image-that-matches-the-servers-list)). So has `tag_claimed`, whose `details` are `{ userId, username }`: who claimed the hashtag.
+A notice has no `from`, except the notice of a [mention](#mentions): its `from` is who wrote the post or the comment, as a message's is who sent it, and `null` once their account is gone. Its `kind` says what happened, `text` says it in the reader's [language](#get-languages), and it names the post (`contentId`) and hashtag (`tag`) it's about, where there is one. `excerpt` is the start of the post, at most 200 characters (its text or caption without its [formatting](TEXT_EDITORS.md), or a link's URL), so the publisher can tell which post it was once it's gone. A notice about a comment names the post the comment is on, and its `excerpt` is the start of the comment instead. The last two kinds of the table quote nothing, and have `details` in place of an `excerpt` ([below](#an-image-that-matches-the-servers-list)). So has `tag_claimed`, whose `details` are `{ userId, username }`: who claimed the hashtag. And so have the three notices of [creator incentives](#creator-incentives), whose `details` are the facts their `text` says: `{ network, userId }` for a payout address that changed or was removed, and `{ amount, currency, network, txId, payoutId }` for a payout that was sent. None of them has an address.
 
 | `kind` | What happened | It has |
 | --- | --- | --- |
@@ -1527,12 +1547,15 @@ A notice has no `from`, except the notice of a [mention](#mentions): its `from` 
 | `claims_unbarred` | They let the user claim hashtags again. | |
 | `post_mention` | A post that was published [mentions](#mentions) the user, in its text or caption. | `from`, `contentId`, `excerpt` |
 | `comment_mention` | A comment that was published mentions the user. `contentId` is the post it's on, and `excerpt` the start of the comment. | `from`, `contentId`, `commentId`, `excerpt` |
+| `payout_address_changed` | The user's [payout address](#a-creators-payout-address) was set, or changed to another. Setting it is the user's own to do, so the notice is for when it wasn't them: its `text` says to replace their API key if so. | `details` |
+| `payout_address_removed` | The user's payout address was removed. The same goes for it. | `details` |
+| `payout_sent` | An admin recorded that a [payout](#keeping-the-incentives) the instance owed the user was paid: how much, of what, and the transaction that paid it. | `details` |
 | `csam_match_refused` | For admins, on a server that runs the `pdq` [trust plugin](#moderation): an image someone sent matches the server's list of hashes of known child sexual abuse material, and the post or comment was refused. | `details`, and `contentId` for an update or a comment |
 | `csam_match_held` | The same, on a server that deletes nothing on arrival (`TRUST_SCORE_DELETE_BELOW=0`): the post or comment is stored, and waits in [the moderation queue](#the-moderation-queue). | `details`, and `contentId` for an update or a comment |
 | `csam_video_refused` | For admins, on a server that runs `pdq` and [processes videos](#videos): a picture of a video someone sent matches the list, and the video was refused. | `details`, `contentId` |
 
 - A notice doesn't say which moderator or admin it was, and a `comment_deleted` notice doesn't say whether it was one of them or the post's publisher.
-- Nobody gets a notice of what they did themselves: a moderator who removes a hashtag from their own post, say, or one who stops moderating a hashtag, or a user who claims one.
+- Nobody gets a notice of what they did themselves: a moderator who removes a hashtag from their own post, say, or one who stops moderating a hashtag, or a user who claims one. The exception is a change of their payout address, which a user is told of though they made it: whoever has their key can make it too, and the notice is how they'd learn of it.
 - There's no notice when a post is approved under a hashtag, or when a post or a comment is reported. A post that's refused or held when it's sent has that in the response to `POST /store`, not in a notice, and likewise a comment: whoever sent it gets no notice, whatever the admins get of it. Nor is there one for the comments that go when their post is deleted, or for a new comment on a user's post.
 - Notices can't be turned off, and they don't count towards any limit. A [block](#blocks) stops one kind only: the notices of mentions between the two users.
 - A client should show a `kind` it doesn't know by its `text`: later versions may add kinds.
@@ -1645,7 +1668,7 @@ curl "localhost:3000/feed?tags=news,mumbai&hours=24"
 - `algorithm`: `popular` (the default), `chronological` or `engaged`.
   - `popular` returns the window's most liked content first, whatever its hashtag: the latest and greatest, for showcasing tags. The page is one list of the hashtags together, in the order of their likes, and nothing else.
   - `chronological` returns the window's newest content first, whatever its likes or its hashtag.
-  - `engaged` returns the feed made for its reader ([below](#engaged-feeds)). The hashtags take turns, each giving its most liked posts, with posts that the likes alone wouldn't put there: new posts with no likes yet among the liked ones (fresh slots), and the posts that match what its reader has liked and viewed, first and among the rest. The client says what that is, in `engagement`.
+  - `engaged` returns the feed made for its reader ([below](#engaged-feeds)). The hashtags take turns, each giving its most liked posts, with posts that the likes alone wouldn't put there: new posts with no likes yet but their publisher's among the liked ones (fresh slots), and the posts that match what its reader has liked and viewed, first and among the rest. The client says what that is, in `engagement`.
 - `engagement`: optional, and read only by the first page of an `engaged` feed: how many posts the reader has liked and viewed, by hashtag and by publisher, as a JSON object ([below](#engaged-feeds)). The server doesn't keep it. Left out, or with nothing counted, an `engaged` feed is each hashtag's most liked posts in turn, with fresh slots.
 - `format`: optional. `rss` returns the page as an RSS 2.0 document ([below](#feeds-as-rss)). Left out or `json`, it's the JSON this section describes. Any other value gets `400`.
 - `addRelated`: optional. `true` also returns posts under the hashtags [related](#related-hashtags) to the ones asked for: those that tend to be on the same posts. Left out or `false`, the feed is of the hashtags asked for alone.
@@ -1664,7 +1687,7 @@ That is all of a `popular` feed: its hashtags' most liked posts first, down to t
 
 **Chronological** feeds work the same way, in order of time instead of likes. Each tag's posts are ordered newest first (step 3), and the next post comes from whichever hashtag's is the newest (step 4). So the page is the newest `limit` posts of the hashtags together, and the next page carries on from there.
 
-**Engaged** feeds fill the page another way (step 4), and with posts that the likes alone wouldn't put there ([below](#engaged-feeds)). The requested tags take turns, each giving its most liked post, so each gets an equal share of the page; a tag that runs out lets the others continue. New posts with no likes yet take the 2nd pick per tag and every 4th after it (fresh slots), and, for the posts that match the reader's `engagement`, the first page starts with the newest of them, and every 3rd pick per tag after that is one of them. Every other pick is the tag's next most liked post. So an `engaged` feed of several hashtags isn't in the order of likes: each hashtag's posts are, among themselves.
+**Engaged** feeds fill the page another way (step 4), and with posts that the likes alone wouldn't put there ([below](#engaged-feeds)). The requested tags take turns, each giving its most liked post, so each gets an equal share of the page; a tag that runs out lets the others continue. New posts with no likes yet but their publisher's take the 2nd pick per tag and every 4th after it (fresh slots), and, for the posts that match the reader's `engagement`, the first page starts with the newest of them, and every 3rd pick per tag after that is one of them. Every other pick is the tag's next most liked post. So an `engaged` feed of several hashtags isn't in the order of likes: each hashtag's posts are, among themselves.
 
 Whichever the algorithm, the feed is of the posts the hashtag's index keeps. For a busy hashtag that's each day's most liked posts, fewer the older the day ([APP.md](APP.md#retention-and-quotas)).
 
@@ -1755,7 +1778,7 @@ With `algorithm=engaged`, the feed is made for its reader. A `popular` feed is a
 
 **Posts that the likes alone wouldn't put there.** A `popular` feed has none of them. An `engaged` feed has two kinds.
 
-**Fresh slots.** So that new posts on busy tags aren't buried under liked ones (and can earn likes at all), the 2nd pick per tag, and then every `FEED_FRESH_EVERY`th (default 4), is new content with at most `FEED_FRESH_MAX_LIKES` likes (default 0). It's sampled from that tag's `FEED_FRESH_POOL` newest such records in the window (default 200), in an order that goes by a seed chosen per feed session, so different viewers see different new posts. A fresh slot is skipped once the likes order has already reached unliked content. `FEED_FRESH_EVERY=0` turns this off. Every `engaged` feed has them, whatever it's told of its reader, and no other feed does.
+**Fresh slots.** So that new posts on busy tags aren't buried under liked ones (and can earn likes at all), the 2nd pick per tag, and then every `FEED_FRESH_EVERY`th (default 4), is new content with at most `FEED_FRESH_MAX_LIKES` likes from others than its publisher (default 0). A post starts with its publisher's like ([`POST /store`](#post-store)), so a post's own record is fresh with one like more than the setting, which is 1; a [repost](#post-repost)'s record, whose `likes` are the ones since the repost, is fresh with the setting's own, which is 0. A record doesn't say whose its likes are, so this goes by the count: a post whose publisher took their like back, and an entry for a post on another server, which starts with none, are each still fresh with one like from somebody else. It's sampled from that tag's `FEED_FRESH_POOL` newest such records in the window (default 200), in an order that goes by a seed chosen per feed session, so different viewers see different new posts. A fresh slot is skipped once the likes order has already reached content that is fresh itself. `FEED_FRESH_EVERY=0` turns this off. Every `engaged` feed has them, whatever it's told of its reader, and no other feed does.
 
 **The reader's posts.** The posts that match what the reader has liked and viewed come first, and more of them come among the rest. The server has no such counts of its own, and a hashtag feed doesn't know who reads it, so the client keeps them and sends them with the request, as `engagement`. The server reads them for that request and stores nothing.
 
@@ -2078,11 +2101,158 @@ What else to know:
 - An ad can be created already over, with both `startsAt` and `endsAt` in the past: it's kept, and never shown.
 - An ad that isn't there gets `404`, and an `adId` that isn't an id gets `400`.
 
+## Creator incentives
+
+An instance can pay its creators: a pool of a cryptocurrency, shared at the end of every payout interval among the creators with the highest engagement scores of that interval. It's off unless the instance's operator turns it on (`MONETIZATION_INCENTIVES`, [CONFIG.md](CONFIG.md#creator-incentives)). [`GET /rules`](#get-rules) gives the offer to anyone, as `incentives`: the network and the currency it pays in, the pool, how many creators are paid, how the pool is shared, and how long an interval is.
+
+- The instance sends no funds, and holds nothing that could: no private key, no seed phrase, and nothing to sign with. All it keeps of a creator's wallet is a public receiving address, which the creator gives it. Its admins pay what's owed from wallets of their own, and record the transaction ([below](#keeping-the-incentives)).
+- A creator is paid only if they have a [payout address](#a-creators-payout-address) of the instance's network set when the interval ends.
+- A creator's [engagement score](#engagement-scores) is what the people who liked their posts in the interval are worth, and not how many likes there were. Only admins read scores. No response gives a creator theirs, anyone else's, or their place: what a creator learns of a payout is the [notice](#notices) that it was sent.
+- No request works the scores out or closes an interval. The instance's job runner does, a program that runs beside the API ([APP.md](APP.md#scheduled-jobs)): once a day, and when an interval ends.
+
+### A creator's payout address
+
+`PUT /users/:userId/payout-address` (authenticated as `userId`) sets where the user is paid: `{ "address": "..." }`, a public receiving address on the network the instance pays on, which `GET /rules` names.
+
+```bash
+curl -X PUT localhost:3000/users/$USER_ID/payout-address -H "Authorization: Bearer $KEY" -H "X-User-Id: $USER_ID" \
+  -H "Content-Type: application/json" -d '{ "address": "0x5aaeb6053f3e94c9b9a09f33669435e7ef1beaed" }'
+```
+
+```json
+{ "userId": "...", "payoutAddress": { "network": "evm", "address": "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "updatedAt": "2026-11-28T15:00:00.000Z", "payable": true } }
+```
+
+What an address has to be goes by the network:
+
+| `network` | An address is | Refused |
+| --- | --- | --- |
+| `bitcoin` | A mainnet address with its checksum right: one that starts with `1` or `3`, or a segwit one that starts with `bc1`, taproot included. A `bc1` address is kept in lower case. | A testnet address, and a private key in its export format (WIF). |
+| `evm` | `0x` and 40 hex digits. One in mixed case has to carry its EIP-55 checksum; one all in lower or upper case is taken as it is. Either way it's kept, and given back, with the checksum's case. | The zero address, and a private key, which is 64 hex digits. |
+| `solana` | Base58 of exactly 32 bytes. | A wallet's exported secret key, which is 64 bytes. |
+
+- Spaces around the address are no part of it. A seed phrase is no address on any of the three.
+- Anything else gets `400`. The answer says what's wanted and nothing of what was sent, which is neither stored nor logged: someone who pasted the wrong thing may have pasted a key. A client should say beside the field that it takes a public address, and never a private key or a seed phrase.
+- One thing it can't tell: on `solana`, a bare 32-byte seed has the form of an address. Few wallets show one.
+- It takes the place of the address the user had. Setting the address that's already there changes nothing.
+- A change leaves a notice in the user's own inbox (`payout_address_changed`), since whoever has a user's key can point their payouts elsewhere. The notice doesn't have the address.
+- A payout that's already owed keeps the address it was made with: a new address holds from the next interval's close on.
+- A path naming another user gets `403`, for admins too: nobody sets an address for someone else. An instance that offers no incentives answers `409`.
+
+`GET /users/:userId/payout-address` returns `{ userId, payoutAddress }`, where `payoutAddress` is `{ network, address, updatedAt, payable }`, or `null` for a user who has set none. It's for the user themself, and for an admin, who needs it to tell why a creator isn't being paid; anyone else gets `403`. `payable` is whether the address is of the network the instance pays on now: one that was set before the operator changed the network is kept, and paid nothing until the user sets another. It answers on an instance that has turned its incentives off too.
+
+`DELETE /users/:userId/payout-address` (authenticated as `userId`) removes it, and returns `{ userId, payoutAddress: null, wasSet }`. The instance then holds nothing of the user's wallet, and owes them nothing from the next interval's close on. It leaves a notice too (`payout_address_removed`), and works on an instance that has turned its incentives off. A payout that's already owed keeps its address: an admin voids it if it isn't to be paid.
+
+The address is in the user's [export](#get-usersuseridexport), with the payouts they were owed, and goes with the account when it's [deleted](#delete-usersuserid).
+
+### Engagement scores
+
+A creator's score, for an interval, is added up from the users who liked their posts in it:
+
+- The likers are the other users who gave a like, in the interval, to a post of the creator's that counts, and still have it there: a like that was [taken back](#delete-like) is gone from the score. A liker is counted once, however many of the creator's posts they liked.
+- A liker is worth the likes of all of their own posts that count, from others than themselves, whenever those were given: the like a post has from its publisher ([`POST /store`](#post-store)) isn't one of them. Someone whose posts nobody else likes adds nothing to anyone's score, and neither does an account that was made to like.
+- That's weighted by the age of the liker's account when the interval ends: 1 in its first 30 days, and one more for each 30 days after, up to `MONETIZATION_INCENTIVES_FULL_WEIGHT_MONTHS` (12).
+- Of the likers who registered in the same calendar month (UTC), only `MONETIZATION_INCENTIVES_ACCOUNTS_PER_MONTH` (10) count: the ones worth the most. So a wave of accounts made together adds no more than that many would.
+- The score is the sum of what the likers that count are worth, each times its weight.
+- A post counts, on both sides, if it was written on the instance (not its entry for a [post on another server](#a-post-on-another-server)), isn't declared as made with AI (`aiGenerated`), isn't set for deletion, and isn't withheld: neither waiting in the [moderation queue](#the-moderation-queue), nor hidden because its original is gone. A post a moderator accepted from the queue counts again. A [banned](#bans) user is nobody's liker, and neither is an account that was deleted.
+
+The scores of the interval that's open are worked out again from its start about once a day, so they follow likes that were taken back, posts that were removed and users who were banned.
+
+### What a place is owed
+
+When an interval ends, its places go to the highest scores among the creators who can be paid: an account that's neither banned nor deleted, with a score above 0 and a payout address of the instance's network. A creator with a high score and no address is passed over, and the place goes to the next. Of two with the same score, the older account comes first.
+
+- `even`: each place is owed the pool divided by `top`.
+- `laddered`: the first place is owed half of the pool, the second a quarter, the third an eighth, and so on, each half of the one before it. What's left after the last place, which is as much as that place got, is owed to nobody.
+- A place nobody takes is owed to nobody, whichever it is, and the others' shares stay what they are: with three creators who can be paid and `top` at 10, an even payout owes each a tenth of the pool.
+- An amount has at most 8 decimal places. A share is cut to that and never rounded up, so the shares never come to more than the pool.
+
+### Keeping the incentives
+
+Admins read the scores and the payouts, and record what they did about each payout. These authenticate as the other write endpoints do, the `GET`s with the headers; anyone else gets `403`, a server moderator included. They answer on an instance that has turned its incentives off too, so what was owed can still be settled.
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /monetization/incentives` | Where things stand: `{ terms, scoring, period, job, pendingPayouts }` ([below](#where-things-stand)). |
+| `GET /monetization/incentives/periods` | The payout periods, newest first: `{ periods: [period, ...], nextCursor }`. Takes `limit` (100 by default, at most 1,000) and `cursor`. |
+| `GET /monetization/incentives/periods/:periodId/scores` | The period's engagement scores, highest first: `{ periodId, scores: [score, ...], nextCursor }`. Takes `limit` and `cursor`, as above. This is the one place a score is read. |
+| `GET /monetization/incentives/periods/:periodId/payouts` | The period's payouts, in the order of their places: `{ periodId, payouts: [payout, ...] }`. `[]` for a period that's open, or that nobody could be paid for. |
+| `POST /monetization/incentives/payouts/:payoutId/paid` | `{ "txId": "..." }` records that the payout was paid, with the id of the transaction that paid it, and returns the payout. |
+| `POST /monetization/incentives/payouts/:payoutId/void` | Voids a payout that's pending: it's owed to nobody from then on, and its share stays with the instance. `{ "note": "..." }` says why, for the other admins: optional, at most 500 characters. Returns the payout. A payout that's paid, or void already, gets `409`: neither is undone. |
+
+Paying a payout is the admin's own to do. They send `amount` of `currency` to `address`, on `network`, from a wallet of theirs, and then record it:
+
+```bash
+curl -X POST localhost:3000/monetization/incentives/payouts/$PAYOUT_ID/paid -H "Authorization: Bearer $KEY" -H "X-User-Id: $USER_ID" \
+  -H "Content-Type: application/json" -d '{ "txId": "0x88df016429689c079f3b2f6ad39fa052532c56795b733da78a91ebe6a713944b" }'
+```
+
+- The instance checks nothing on the network. It takes the admin's word, and keeps the id for whoever wants to look.
+- `txId` is held to the form of a transaction's id on the payout's network: 64 hex digits on `bitcoin`; `0x` and 64 hex digits on `evm`; Base58 of a 64-byte signature on `solana`. It's kept in lower case on the first two. Anything else gets `400`, and the answer says nothing of what was sent, which keeps a pasted address or an exported key out.
+- It can't keep out every secret: 64 hex digits are a transaction's id or a private key, and nothing in them says which. Copy the id from a block explorer.
+- The creator is told, by a notice in their inbox (`payout_sent`) that names the amount and the transaction.
+- Recording it again, for a payout that's paid already, corrects the id, and tells nobody.
+- A payout that's void gets `409`.
+
+A payout is `{ payoutId, periodId, place, userId, username, score, amount, currency, network, address, status, txId, settledAt, settledBy, note, createdAt }`:
+
+| field | notes |
+| --- | --- |
+| `place` | The creator's place in the period, from 1. |
+| `userId`, `username` | Who is owed. `username` is `null` once the account is gone. |
+| `score` | The engagement score the place was won with. |
+| `amount`, `currency`, `network` | What is owed, as a decimal in a string (`"1250"`, `"0.00625"`), what it's in, and the network to pay it on, each as the instance's settings had it when the period closed. |
+| `address` | Where to pay it: the creator's payout address as it was when the period closed. A change they make afterwards doesn't move it. |
+| `status` | `pending` (owed, and waiting for an admin), `paid`, or `void`. |
+| `txId` | The transaction an admin recorded as paying it, or `null`. |
+| `settledAt`, `settledBy` | When it was recorded as paid, or voided, and the `userId` of the admin who did. Both `null` while it's pending, and `settledBy` is `null` on a payout the instance voided itself. |
+| `note` | Why it's void, where the admin who voided it said. `"account closed"` on one the instance voided because the creator's account was [deleted](#delete-usersuserid). Otherwise `null`. |
+| `createdAt` | When the period closed, which is when the payout was made. |
+
+A score is `{ userId, username, score, likers, banned, hasAddress }`: whose it is, the score, how many likers it counts, and the two things that say whether the creator can be paid at the period's close, which are whether they're banned and whether they have a payout address of the network the instance pays on now. The scores of the open period are the job's last run's, and change with the next. A creator whose account is gone has none.
+
+A period is `{ periodId, startsAt, endsAt, scoredAt, closedAt, terms }`. `scoredAt` is when its scores were last worked out, and `null` until they are. `closedAt` is `null` on the period that's open. `terms` is `null` until the period is closed, and then what it was closed on: `{ network, currency, pool, top, payout }`, as the settings were then.
+
+#### Where things stand
+
+```bash
+curl localhost:3000/monetization/incentives -H "Authorization: Bearer $KEY" -H "X-User-Id: $USER_ID"
+```
+
+```json
+{
+  "terms": { "network": "evm", "currency": "USDC", "pool": "2500", "top": 10, "payout": "laddered", "intervalDays": 30 },
+  "scoring": { "accountsPerMonth": 10, "fullWeightMonths": 12 },
+  "period": { "periodId": "...", "startsAt": "2026-11-06T00:00:00.000Z", "endsAt": "2026-12-06T00:00:00.000Z", "scoredAt": "2026-11-28T00:00:09.000Z", "closedAt": null, "terms": null },
+  "job": { "nextRunAt": "2026-11-29T00:00:02.000Z", "running": false, "lastStartedAt": "2026-11-28T00:00:02.000Z", "lastFinishedAt": "2026-11-28T00:00:09.000Z", "lastError": null },
+  "pendingPayouts": 3
+}
+```
+
+| field | notes |
+| --- | --- |
+| `terms` | The offer as the settings have it, which is what `GET /rules` gives as `incentives`. `null` on an instance that offers none. |
+| `scoring` | The two settings a score goes by (`MONETIZATION_INCENTIVES_ACCOUNTS_PER_MONTH`, `MONETIZATION_INCENTIVES_FULL_WEIGHT_MONTHS`). |
+| `period` | The period that's open, or `null` before the job has first run. |
+| `job` | The job that works the scores out and closes the periods: when it's next due, whether a job runner is running it now, when it last started and last finished, and what its last run failed with (`null` where it didn't). `null` before a job runner has ever looked at it. |
+| `pendingPayouts` | How many payouts wait to be paid or voided, over all periods. |
+
+An instance whose `job` stays `null`, or whose `lastError` stays set, has no job runner, or one that can't do its work: nothing is scored there, and no period closes ([DOCKER.md](DOCKER.md), [IAC.md](IAC.md#scheduled-jobs)).
+
+What else to know:
+- The first period starts at midnight (UTC) of the day the job first runs, and each next one where the one before ended.
+- A change of the pool, of `top` or of how the pool is shared holds for the period that's open, since a period keeps the terms it's closed on. A change of the interval's length holds from the period after it.
+- A change of the network leaves the addresses creators set for the old one where they are, and unpaid: `payable` is `false`, and `hasAddress` too, until each sets a new one.
+- An instance that turns its incentives off and on again closes the period that ended meanwhile when the job next runs, on the terms of then. Void the payouts of a period the instance didn't mean to pay.
+- A job runner that was away for more than an interval closes each period it missed, one after another, each on the likes of its own days.
+- The [audit log](IAC.md#audit-log), where there is one, names the payout in the record of `paid` and `void`.
+- A period or a payout that isn't there gets `404`, and an id that isn't one gets `400`.
+
 ## Rules
 
 ### `GET /rules`
 
-Gives the server's rules, its minimum age, what it says of content made with generative AI, what it does with post titles, the types of post it takes, whether it marks its ads "Sponsored", how many posts it has, what it says of privacy, the email address to write to for support, and its modification disclosure. It needs no key, so a client can show all ten to someone before they register.
+Gives the server's rules, its minimum age, what it says of content made with generative AI, what it does with post titles, the types of post it takes, whether it marks its ads "Sponsored", what it offers its creators, how many posts it has, what it says of privacy, the email address to write to for support, and its modification disclosure. It needs no key, so a client can show all eleven to someone before they register.
 
 ```bash
 curl localhost:3000/rules
@@ -2097,6 +2267,7 @@ curl localhost:3000/rules
   "postTitles": "on_required",
   "postTypes": ["image", "video", "audio", "text", "link"],
   "sponsoredLabel": false,
+  "incentives": { "network": "evm", "currency": "USDC", "pool": "2500", "top": 10, "payout": "laddered", "intervalDays": 30 },
   "postCount": 1284,
   "privacy": { "kind": "not_shared", "text": "Data stored in this instance will not be copied externally, exported, or sold", "updatedAt": "2026-11-20T10:00:00.000Z" },
   "rules": [
@@ -2117,6 +2288,7 @@ curl localhost:3000/rules
 | `postTitles` | What the server does with post [titles](#titles), which the server's operator sets (`POST_TITLES`). It's always there, and one of three: `"on_required"` (every post has a title, and one sent without is refused), which is what a server whose operator set none gives; `"on_optional"` (a post has a title or not); `"off"` (no post has a title, and one sent with a title is refused). It's the same word in every language, for a client to show in its own, and to go by before it sends a post. Unlike `genAi`, the server holds every post to it ([`POST /store`](#post-store)). A title is at most 200 characters on every server. No request changes it. |
 | `postTypes` | The [types of post](#post-store) the server takes, which the server's operator sets (`POST_TYPE_TEXT`, `POST_TYPE_IMAGE`, `POST_TYPE_VIDEO`, `POST_TYPE_AUDIO`, `POST_TYPE_LINK`): a list of the ones that are on, of `"image"`, `"video"`, `"audio"`, `"text"` and `"link"`, always in that order. It's always there, and never empty: a server whose operator turned none off gives all five, and one that takes only pictures and links gives `["image", "link"]`. Each is the word a post is sent with as its `type`, the same in every language, for a client to show in its own, and to go by before it sends a post. Like `postTitles`, the server holds every post to it: a post of a type that isn't in the list is refused ([`POST /store`](#post-store)), and a comment comes with an image or a video only where the list has that type. No request changes it. |
 | `sponsoredLabel` | Whether the server marks its [ads](#ads) "Sponsored", which the server's operator sets (`MONETIZATION_SPONSORED_LABEL`): `true` or `false`. It's always there, and `false` on a server whose operator set none. `true`: every ad comes with a `label`, the word "Sponsored", in a feed ([`GET /feed`](#get-feed)) and with a post ([`GET /content/:contentId`](#get-contentcontentid)). `false`: ads come with no `label`, and nothing the server sends says which of what it shows is an ad but where it is in the response. It's the setting as it is, whether the server shows ads or not: one that shows none gives it too. No request changes it. |
+| `incentives` | What the server offers its creators ([Creator incentives](#creator-incentives)), which the server's operator sets (`MONETIZATION_INCENTIVES` and the settings beside it). It's always there, and `null` on a server that offers none, which is what one whose operator set nothing gives. Otherwise it's `{ network, currency, pool, top, payout, intervalDays }`. `network` is what the server pays on, and so the kind of [address](#a-creators-payout-address) a creator gives it: `"bitcoin"`, `"evm"` or `"solana"`. `currency` is what it pays in, as its operator named it, to show as it's written (`"USDC"`). `pool` is how much of it one payout interval shares, a decimal as a string (`"2500"`, `"0.05"`). `top` is how many creators an interval pays, `payout` is how the pool is shared among them, `"even"` or `"laddered"` ([what a place is owed](#what-a-place-is-owed)), and `intervalDays` is how long an interval is. It's the offer and nothing more: nobody's engagement score is in it, or anywhere a creator can read. The server pays nobody itself, and checks no payment: its admins pay. No request changes it. |
 | `postCount` | How many posts the server has: a whole number, and `0` on a server with none. It's always there, and nobody sets it: the server counts them. It counts the posts anyone can read, each once, whatever its type and however many hashtags it has: a [repost](#post-repost) is no post of its own, and the server's entry for a [post on another server](#a-post-on-another-server) is one. A post that waits in the [moderation queue](#moderation) isn't counted until it's accepted. It's as of the compactor's last run, as feeds are: a new post is counted when it's in feeds, and a deleted one is out of the count by the run that deletes it. Each hashtag's own count is in [`GET /tags`](#get-tags). On a server that had posts before it counted them, it's short of those posts until its operator has run the reindex once ([IAC.md](IAC.md#upgrading-to-post-counts)). |
 | `privacy` | What the server says of the privacy of the data stored in it, which its admins choose ([`PUT /rules/privacy`](#keeping-the-rules)). It's one of two things, told apart by `kind`. `{ "kind": "not_shared", "text": "...", "updatedAt": "..." }` is the statement: `text` is "Data stored in this instance will not be copied externally, exported, or sold", in the language the request's `Accept-Language` header asks for, to show as it's written. `{ "kind": "policy", "url": "...", "updatedAt": "..." }` is a link to the server's privacy policy: `url` is an `http` or `https` address, the same in every language, which the server doesn't read. `updatedAt` is when an admin last changed what the server says. `null` on a server whose admins have chosen neither, which says nothing of privacy: show nothing in its place. It's the admins' statement: the server holds nobody to it. |
 | `rules` | Every rule, in the order the admins gave them. It's the whole list: there are no pages, and a server has at most 100. `[]` where there are none. |
@@ -2593,7 +2765,7 @@ An item of either queue looks like this, a post and then a comment (of the moder
 { "queue": [
   { "kind": "post", "contentId": "...", "publisher": { "userId": "...", "username": "alice" },
     "mimeType": "text/plain", "aiGenerated": false, "comments": true, "commentCount": 0,
-    "preview": { "kind": "text", "text": "Free things inside #news" }, "tags": ["news"], "likes": 0, "views": 0, "dislikes": null,
+    "preview": { "kind": "text", "text": "Free things inside #news" }, "tags": ["news"], "likes": 1, "views": 0, "dislikes": null,
     "createdAt": "2026-11-10T14:02:00.000Z", "updatedAt": "2026-11-10T14:02:00.000Z",
     "text": "Free things inside #news", "trustScore": 40, "queuedAt": "2026-11-10T14:02:00.000Z" },
   { "kind": "comment", "commentId": "...", "contentId": "...", "author": { "userId": "...", "username": "bob" },

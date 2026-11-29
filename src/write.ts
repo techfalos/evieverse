@@ -93,6 +93,14 @@ export function contentWriter({ db, config, content, publishers, now = Date.now 
    * written where it is read by its id (see requireMeta), and feeds show what they showed: a new
    * post is in feeds once the run has published its indexes, and so is what an update changed.
    *
+   * A new post is liked by its publisher from the start: the commit that makes its row makes the
+   * publisher's row of `likes` too, as of when the post was created, and the post's count starts
+   * at 1. It is a like as POST /like makes one, and the publisher's to take back (DELETE /like)
+   * and to give again. It is made whether the post is published or held in the moderation queue,
+   * where nobody else can like it. An update gives none: one that was taken back stays taken
+   * back. The entry for a post on another server (`originHash`) starts with none: it is its
+   * reposter's content and not their post.
+   *
    * An update takes the content's next write number as its transaction starts (see nextSeq), which
    * locks the content's row: updates of one piece of content commit one at a time, and the
    * compactor applies the newest. Content set for deletion gives no number (409), so no update of
@@ -207,12 +215,15 @@ export function contentWriter({ db, config, content, publishers, now = Date.now 
           }
         } else {
           seq = 1;
+          // A post written here is its publisher's, who likes it from the start. Not the entry for a post on another server: it is its reposter's content, and somebody else's post.
+          const liked = originHash === undefined;
           await trx
             .insertInto('content')
             .values({
               id: contentId,
               user_id: publisher.userId,
               ai_generated: aiGenerated ? 1 : 0,
+              like_count: liked ? 1 : 0,
               created_at: createdAt,
               delete_requested_at: null,
               origin_hash: originHash ?? null,
@@ -220,6 +231,8 @@ export function contentWriter({ db, config, content, publishers, now = Date.now 
               seq,
             })
             .execute();
+          // The like POST /like would make, as of when the post was created: its row, which the count above is of.
+          if (liked) await trx.insertInto('likes').values({ user_id: publisher.userId, content_id: contentId, created_at: createdAt }).execute();
         }
         if (queued) {
           // Read with the row locked: no other write of the content puts it in the queue, or takes it out, before this commits.
