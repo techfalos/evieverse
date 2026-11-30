@@ -51,6 +51,8 @@ for (const target of TARGETS) {
         admin: false,
         moderator: false,
         moderates: [],
+        showFollowing: false,
+        showFollowers: false,
       });
 
     });

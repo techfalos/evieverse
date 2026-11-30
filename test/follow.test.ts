@@ -28,6 +28,13 @@ for (const target of TARGETS) {
     };
     const update = (u: User, payload: Record<string, unknown>, userId = u.userId) => ctx.app.inject({ method: 'PATCH', url: `/users/${userId}`, headers: as(u), payload });
     const whoami = async (u: User) => (await ctx.app.inject({ method: 'GET', url: '/whoami', headers: as(u) })).json();
+    /** What a user's public profile says of the lists they show, to someone without a key: `[showFollowing, showFollowers]`. */
+    const shows = async (u: User) => {
+      const res = await ctx.app.inject({ method: 'GET', url: `/users/${u.userId}` });
+      expect(res.statusCode, res.body).toBe(200);
+      const { showFollowing, showFollowers } = res.json();
+      return [showFollowing, showFollowers];
+    };
     const { post } = requests(() => ctx);
     /** `userId`'s following feed, as `reader` (or as nobody) is answered when asking for it. */
     const readFeed = (userId: string, reader?: User, query = '') =>
@@ -110,6 +117,8 @@ for (const target of TARGETS) {
 
       // Neither list is shown to begin with: not to someone without a key, nor to another user, one in the list included.
       expect(await whoami(alice)).toMatchObject({ showFollowing: false, showFollowers: false });
+      // Her profile says so to anyone, so nobody has to ask for a list to learn it isn't shown.
+      expect(await shows(alice)).toEqual([false, false]);
       for (const reader of [undefined, bob, carol]) {
         expect(await refused('following', reader)).toEqual([403, "this user doesn't show whom they follow"]);
         expect(await refused('followers', reader)).toEqual([403, "this user doesn't show who follows them"]);
@@ -126,6 +135,7 @@ for (const target of TARGETS) {
       const shown = await update(alice, { showFollowing: true });
       expect([shown.statusCode, shown.json()]).toEqual([200, { userId: alice.userId, username: 'alice', language: 'en', messages: true, showFollowing: true, showFollowers: false, bio: null, links: [], avatarUrl: null, splashUrl: null }]);
       expect(await whoami(alice)).toMatchObject({ showFollowing: true, showFollowers: false });
+      expect(await shows(alice)).toEqual([true, false]);
       expect(await names('following')).toEqual(['bob']);
       expect(await names('following', carol)).toEqual(['bob']);
       expect(await refused('followers')).toEqual([403, "this user doesn't show who follows them"]);
@@ -134,8 +144,10 @@ for (const target of TARGETS) {
       // It is alice's setting, and nobody else's lists are shown for it.
       expect((await read(bob.userId, 'followers')).statusCode).toBe(403);
       expect((await read(carol.userId, 'following')).statusCode).toBe(403);
+      expect(await shows(bob)).toEqual([false, false]);
 
       expect((await update(alice, { showFollowers: true })).json()).toMatchObject({ showFollowing: true, showFollowers: true });
+      expect(await shows(alice)).toEqual([true, true]);
       expect(await names('followers')).toEqual(['carol']);
       expect(await names('followers', bob)).toEqual(['carol']);
 
@@ -151,6 +163,7 @@ for (const target of TARGETS) {
       expect((await update(bob, { showFollowing: true }, alice.userId)).statusCode).toBe(403);
       expect((await update(alice, { showFollowers: 'sometimes' })).statusCode).toBe(400);
       expect(await whoami(alice)).toMatchObject({ showFollowing: false, showFollowers: true });
+      expect(await shows(alice)).toEqual([false, true]);
     });
 
     it("keeps a user's following feed, which names whom they follow, to them unless they show whom they follow", async () => {

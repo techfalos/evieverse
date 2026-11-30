@@ -14,7 +14,7 @@ const BLOCKED_WORD = "it contains a word or phrase this server doesn't allow, so
 const RED = { r: 255, g: 0, b: 0 };
 const BLUE = { r: 0, g: 0, b: 255 };
 
-type Profile = { userId: string; username: string; createdAt: string; banned: boolean; bio: string | null; links: string[]; avatarUrl: string | null; splashUrl: string | null; pinnedContentIds: string[] };
+type Profile = { userId: string; username: string; createdAt: string; banned: boolean; bio: string | null; links: string[]; avatarUrl: string | null; splashUrl: string | null; pinnedContentIds: string[]; showFollowing: boolean; showFollowers: boolean };
 type Posts = { userId: string; banned: boolean; pinned?: FeedItem[]; posts: FeedItem[]; nextCursor: string | null };
 
 /** A picture twice as wide as it is high, 800 by 400: its left half red, its right half blue. */
@@ -192,7 +192,7 @@ for (const target of TARGETS) {
       ctx = await createTestContext(target);
       const root = await admin();
       const alice = await ctx.register('alice');
-      ok(await update(alice, { bio: 'Hello', links: ['https://example.com/alice'] }));
+      ok(await update(alice, { bio: 'Hello', links: ['https://example.com/alice'], showFollowing: true }));
       const { avatarUrl } = ok(await upload(alice));
       const { splashUrl } = ok(await cover(alice));
       const first = await post(alice, 'First #news');
@@ -208,7 +208,8 @@ for (const target of TARGETS) {
 
       ok(await req(root, 'PUT', `/banned/${alice.userId}`), 201);
       // The profile says she is banned, and nothing she put on it: not to anyone, with or without a key.
-      const hidden = { userId: alice.userId, username: 'alice', banned: true, bio: null, links: [], avatarUrl: null, splashUrl: null, pinnedContentIds: [] };
+      // Which of her lists of follows she shows is as she set it: a ban hides neither list.
+      const hidden = { userId: alice.userId, username: 'alice', banned: true, bio: null, links: [], avatarUrl: null, splashUrl: null, pinnedContentIds: [], showFollowing: true, showFollowers: false };
       expect(await profile(alice.userId)).toMatchObject(hidden);
       expect(ok(await req(alice, 'GET', `/users/${alice.userId}`))).toMatchObject(hidden);
       expect(ok(await req(root, 'GET', `/users/${alice.userId}`))).toMatchObject(hidden);

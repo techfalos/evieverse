@@ -155,15 +155,18 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps) {
    * pinned post.
    *
    * With the user's roles: whether they're an admin or a server moderator, and the
-   * hashtags they moderate. Not whether they take messages from other users: with it, someone
-   * refused could tell a block from the setting (see routes/inbox.ts). Nor whether they show whom
-   * they follow or who follows them, which asking for either list answers (see routes/follow.ts).
+   * hashtags they moderate. And with whether they show whom they follow (`showFollowing`) and
+   * who follows them (`showFollowers`), each on its own: a client reads there whether either
+   * list is anyone's to ask for (see routes/follow.ts), where it would otherwise ask for the
+   * list to be told. A banned user's are as they set them: a ban hides neither list. Not whether
+   * they take messages from other users: with it, someone refused could tell a block from the
+   * setting (see routes/inbox.ts).
    */
   app.get('/users/:userId', async (req) => {
     const { userId } = Params.parse(req.params);
     const user = await db
       .selectFrom('users')
-      .select(['id', 'username', 'created_at', 'admin', 'moderator', 'bio', 'links', 'avatar_id', 'splash_id', 'banned_at'])
+      .select(['id', 'username', 'created_at', 'admin', 'moderator', 'show_following', 'show_followers', 'bio', 'links', 'avatar_id', 'splash_id', 'banned_at'])
       .where('id', '=', userId)
       .where('deleted_at', 'is', null)
       .executeTakeFirst();
@@ -177,6 +180,8 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps) {
       admin: user.admin === 1,
       moderator: user.moderator === 1,
       moderates: await moderatedBy(userId),
+      showFollowing: user.show_following === 1,
+      showFollowers: user.show_followers === 1,
     };
   });
 

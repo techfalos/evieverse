@@ -251,7 +251,7 @@ The [CLI](CLI.md#for-admins) sends this request as `evieverse register Alice`.
 
 ### `GET /users/:userId` and `PATCH /users/:userId`
 
-`GET` returns a public profile: `{ userId, username, createdAt, banned, bio, links, avatarUrl, pinnedContentIds, admin, moderator, moderates }`.
+`GET` returns a public profile: `{ userId, username, createdAt, banned, bio, links, avatarUrl, pinnedContentIds, admin, moderator, moderates, showFollowing, showFollowers }`.
 
 ```json
 { "userId": "...", "username": "alice", "createdAt": "2026-10-02T09:15:00.000Z",
@@ -260,14 +260,16 @@ The [CLI](CLI.md#for-admins) sends this request as `evieverse register Alice`.
   "links": ["https://blog.example/alice", "https://social.example/@alice"],
   "avatarUrl": "/users/.../avatar?v=...",
   "pinnedContentIds": ["..."],
-  "admin": false, "moderator": false, "moderates": [] }
+  "admin": false, "moderator": false, "moderates": [],
+  "showFollowing": true, "showFollowers": false }
 ```
 
 - `createdAt` is when the account was registered.
 - `banned` is whether the account is [banned](#bans). A banned user's profile says so and shows nothing they put on it: `bio` is `null`, `links` and `pinnedContentIds` are empty and `avatarUrl` is `null`, until the ban ends.
 - `bio`, `links`, `avatarUrl` and `pinnedContentIds` are the user's [profile](#a-users-profile): what they say of themselves, where else they're found, where their avatar is read, and the posts they pinned. `bio` and `avatarUrl` are `null`, and the two lists empty, for a user who set none.
 - `admin` is whether the user is an admin, `moderator` whether they're a server moderator, and `moderates` lists the hashtags they're a moderator of, as [moderation](#moderation) describes.
-- A user's language isn't part of their public profile, and neither are their settings: whether they take messages, and whether they show whom they follow and who follows them.
+- `showFollowing` is whether anyone can list whom the user [follows](#following), and `showFollowers` whether anyone can list who follows them, each on its own. A client reads here whether to offer either list: one that is `false` gets `403` for anyone but the user. A banned user's are as they set them: a ban hides neither list.
+- A user's language isn't part of their public profile, and neither is whether they take messages.
 
 `PATCH` (authenticated, own profile only) updates `language`, `messages`, `showFollowing`, `showFollowers`, `bio`, `links`, or any of them at once, and returns `{ userId, username, language, messages, showFollowing, showFollowers, bio, links, avatarUrl }` as they now are. A request with none of them gets `400`.
 - `bio` and `links` are the user's [profile](#a-users-profile), which says what each can be.
@@ -1522,6 +1524,7 @@ Rules:
 
 Who can read the two lists:
 - Both are hidden to begin with. A user shows whom they follow with `showFollowing: true`, and who follows them with `showFollowers: true`, each on its own ([`PATCH /users/:userId`](#get-usersuserid-and-patch-usersuserid)), and hides either again with `false`.
+- The user's [public profile](#get-usersuserid-and-patch-usersuserid) says which of the two they show (`showFollowing` and `showFollowers`), to anyone.
 - A list its user shows needs no key: anyone can read it.
 - A list its user doesn't show is theirs alone to read, authenticated as `userId`. Anyone else gets `403`, with or without a key of their own, admins and moderators included. A wrong key gets `401`.
 - Each list goes by its own user's setting alone. A user who shows who follows them shows those users, whether or not they in turn show whom they follow, and the same the other way round.
