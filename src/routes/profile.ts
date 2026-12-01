@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { authenticate } from '../auth/apiKey.js';
+import { authenticate, authenticateIfNamed } from '../auth/apiKey.js';
 import type { AuthUser } from '../auth/apiKey.types.js';
 import { creditOf, rowCounts, summaryOf, type Credit } from '../content.js';
 import { lockUser } from '../db/index.js';
@@ -128,7 +128,7 @@ export function profileRoutes(app: FastifyInstance, { db, config, content, summa
 
   /** The user `userId` is, with what their credit on a post is made of and whether they are banned (`banned_at`). 404 unless their account is there, and isn't closed. */
   async function requireUser(userId: string) {
-    const user = await db.selectFrom('users').select(['id', 'username', 'avatar_id', 'banned_at']).where('id', '=', userId).where('deleted_at', 'is', null).executeTakeFirst();
+    const user = await db.selectFrom('users').select(['id', 'username', 'avatar_id', 'banned_at', 'posts_private']).where('id', '=', userId).where('deleted_at', 'is', null).executeTakeFirst();
     if (!user) throw notFound(msg('user.not_found'));
     return user;
   }
@@ -395,6 +395,10 @@ export function profileRoutes(app: FastifyInstance, { db, config, content, summa
    * gone from its own server. And only as the compactor last wrote them: a post is listed once
    * it is in feeds. What the user reposted is other users' posts, and isn't listed.
    *
+   * A user who set `postsPrivate` (PATCH /users/:userId) lists their posts to themselves alone:
+   * 403 to anyone else, with a key of their own or without one, and 401 for a wrong key. Their
+   * posts are still read by id (GET /content/:contentId) and are in feeds.
+   *
    * `banned` says whether the user is banned. A banned user's profile lists nothing: the answer
    * says that they are banned, and has no post and no pinned post, on any page. Their posts are
    * where they were otherwise, in feeds and by their ids: a ban is on what a user adds, and on
@@ -412,6 +416,8 @@ export function profileRoutes(app: FastifyInstance, { db, config, content, summa
     const { limit, cursor } = PostsQuery.parse(req.query);
     const after = cursor === undefined ? undefined : decodePostCursor(cursor);
     const user = await requireUser(userId);
+    // A private history is the user's alone to list; their posts are still read by id.
+    if (user.posts_private === 1 && (await authenticateIfNamed(db, req))?.id !== userId) throw forbidden(msg('user.posts_private'));
     if (user.banned_at !== null) return { userId, banned: true, ...(after === undefined && { pinned: [] }), posts: [], nextCursor: null };
 
     const createdAt = sql.ref<number>('content.created_at');

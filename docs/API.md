@@ -251,7 +251,7 @@ The [CLI](CLI.md#for-admins) sends this request as `evieverse register Alice`.
 
 ### `GET /users/:userId` and `PATCH /users/:userId`
 
-`GET` returns a public profile: `{ userId, username, createdAt, banned, bio, links, avatarUrl, pinnedContentIds, admin, moderator, moderates, showFollowing, showFollowers }`.
+`GET` returns a public profile: `{ userId, username, createdAt, banned, bio, links, avatarUrl, pinnedContentIds, admin, moderator, moderates, showFollowing, showFollowers, postsPrivate }`.
 
 ```json
 { "userId": "...", "username": "alice", "createdAt": "2026-10-02T09:15:00.000Z",
@@ -261,7 +261,7 @@ The [CLI](CLI.md#for-admins) sends this request as `evieverse register Alice`.
   "avatarUrl": "/users/.../avatar?v=...",
   "pinnedContentIds": ["..."],
   "admin": false, "moderator": false, "moderates": [],
-  "showFollowing": true, "showFollowers": false }
+  "showFollowing": true, "showFollowers": false, "postsPrivate": false }
 ```
 
 - `createdAt` is when the account was registered.
@@ -269,12 +269,14 @@ The [CLI](CLI.md#for-admins) sends this request as `evieverse register Alice`.
 - `bio`, `links`, `avatarUrl` and `pinnedContentIds` are the user's [profile](#a-users-profile): what they say of themselves, where else they're found, where their avatar is read, and the posts they pinned. `bio` and `avatarUrl` are `null`, and the two lists empty, for a user who set none.
 - `admin` is whether the user is an admin, `moderator` whether they're a server moderator, and `moderates` lists the hashtags they're a moderator of, as [moderation](#moderation) describes.
 - `showFollowing` is whether anyone can list whom the user [follows](#following), and `showFollowers` whether anyone can list who follows them, each on its own. A client reads here whether to offer either list: one that is `false` gets `403` for anyone but the user. A banned user's are as they set them: a ban hides neither list.
+- `postsPrivate` is whether the user keeps their post history private: when `true`, [`GET /users/:userId/posts`](#get-usersuseridposts) gets `403` for anyone but the user. Their posts are still read by id and are in feeds.
 - A user's language isn't part of their public profile, and neither is whether they take messages.
 
-`PATCH` (authenticated, own profile only) updates `language`, `messages`, `showFollowing`, `showFollowers`, `bio`, `links`, or any of them at once, and returns `{ userId, username, language, messages, showFollowing, showFollowers, bio, links, avatarUrl }` as they now are. A request with none of them gets `400`.
+`PATCH` (authenticated, own profile only) updates `language`, `messages`, `showFollowing`, `showFollowers`, `postsPrivate`, `bio`, `links`, or any of them at once, and returns `{ userId, username, language, messages, showFollowing, showFollowers, postsPrivate, bio, links, avatarUrl }` as they now are. A request with none of them gets `400`.
 - `bio` and `links` are the user's [profile](#a-users-profile), which says what each can be.
 - `messages` is whether the user takes part in [messages between users](#post-messages): `true` (as every account starts) or `false`. With it off, the user is sent no messages and sends none. The server's [notices](#notices) still reach their inbox.
 - `showFollowing` is whether anyone can list whom the user [follows](#following), and `showFollowers` whether anyone can list who follows them: `false` (as every account starts) or `true`, each on its own. The user can list both themselves either way. `showFollowing` also decides whether anyone can read the user's [following feed](#get-feedfollowing), which shows whose posts they follow.
+- `postsPrivate` is whether only the user can list their posts ([`GET /users/:userId/posts`](#get-usersuseridposts)): `false` (as every account starts) or `true`. A post of theirs is still read by its id ([`GET /content/:contentId`](#get-contentcontentid)) and is in feeds either way.
 - `username` can't be changed. An account keeps the name it was registered with for as long as it's there, so everything a user published stays credited to the name they published it by. A request that sends another `username` than the user's gets `400`, "a username can't be changed: an account keeps the name it was registered with", and changes nothing, whatever else it sent. The name the user has is no change: a request that sends it, as a client does that sends back what registering returned, does whatever else it asks, and gets `400` as a request with nothing to update if it asks nothing else.
 - `language` is the code of any of the instance's [languages](#get-languages): `400` if it isn't one of them. The instance answers the user in it from this response on.
 - A request that changes several changes them all or none.
@@ -342,7 +344,7 @@ curl -X PUT localhost:3000/users/$USER_ID/avatar -H "Authorization: Bearer $KEY"
 
 #### `GET /users/:userId/posts`
 
-Returns a user's posts, for their profile: all of them, newest first, a page at a time. It needs no key.
+Returns a user's posts, for their profile: all of them, newest first, a page at a time. It needs no key, except for a user who set [`postsPrivate`](#get-usersuserid-and-patch-usersuserid): their list is theirs alone, and anyone else, with a key or without one, gets `403`, "this user keeps their post history private" (`401` for a wrong key). The user reads their own with their key. Their posts are still read by id.
 
 ```bash
 curl "localhost:3000/users/$USER_ID/posts?limit=20"
@@ -465,7 +467,7 @@ Every record says what it is in `type`. They come in this order, each kind in an
 
 | `type` | What it is | It has |
 | --- | --- | --- |
-| `account` | The account, once. | `userId`, `username`, `createdAt`, `usernameSetAt` (when the user registered, which is when their name was set; later than `createdAt` only on an account that was renamed while a user could change their name, which none can now), their [profile](#a-users-profile) (`bio`, `links`, `avatarUrl`, and `pinnedContentIds`: every post they pinned, the one pinned last first, whether or not anyone else can read it now), `language` (`null` for the instance's default), `admin`, `moderator`, `messages`, `showFollowing`, `showFollowers`, `bannedAt` (`null` unless they're banned), and `claimsBarredAt` (`null` unless they're [barred from claiming hashtags](#barring-a-user-from-claiming)). Not why they were banned or barred, nor by whom. |
+| `account` | The account, once. | `userId`, `username`, `createdAt`, `usernameSetAt` (when the user registered, which is when their name was set; later than `createdAt` only on an account that was renamed while a user could change their name, which none can now), their [profile](#a-users-profile) (`bio`, `links`, `avatarUrl`, and `pinnedContentIds`: every post they pinned, the one pinned last first, whether or not anyone else can read it now), `language` (`null` for the instance's default), `admin`, `moderator`, `messages`, `showFollowing`, `showFollowers`, `postsPrivate`, `bannedAt` (`null` unless they're banned), and `claimsBarredAt` (`null` unless they're [barred from claiming hashtags](#barring-a-user-from-claiming)). Not why they were banned or barred, nor by whom. |
 | `apiKey` | Each API key the account has had. Never the key. | `keyId`, `createdAt`, `revokedAt` |
 | `post` | Each of the user's posts, oldest first, as [`GET /content/:contentId`](#get-contentcontentid) gives it to its publisher. Posts that wait in the moderation queue are there, with their `status`; posts set for deletion aren't. | `contentId`, `title` (on a post that has a [title](#titles)), `preview`, `text`, `mentions`, `tags`, `mimeType`, `comments`, `size`, `images`, `likes`, `views`, `dislikes` (`null` on an instance that has [dislikes](#post-dislike) off), `aiGenerated`, `contentUrl`, `createdAt`, `updatedAt`, and `origin` on a repost of a post on another server |
 | `comment` | Each [comment](#comments) the user wrote, oldest first, with the ones that wait in the moderation queue (`status: "pending_review"`). | `commentId`, `contentId`, `parentId`, `text`, `mentions`, `aiGenerated`, `media`, `createdAt`, `editedAt`. Not its likes or its replies, which are what others did. |
@@ -503,7 +505,7 @@ What to know about it:
 
 ### `GET /whoami`
 
-Authenticated. Returns the account the key belongs to, its language, its roles and its settings: `{ userId, username, language, admin, moderator, moderates, banned, claimsBarred, messages, showFollowing, showFollowers }`, with `admin`, `moderator` and `moderates` as in the profile. `banned` is whether a moderator [banned](#bans) the account, which can't then post, comment, like, dislike or send messages. `claimsBarred` is whether a moderator [barred it from claiming hashtags](#barring-a-user-from-claiming). `language` is the code of the language the instance answers the user in, `messages` is whether the user takes part in [messages between users](#post-messages), and `showFollowing` and `showFollowers` are whether they show whom they [follow](#following) and who follows them. The [CLI](CLI.md) checks a key with it when you sign in.
+Authenticated. Returns the account the key belongs to, its language, its roles and its settings: `{ userId, username, language, admin, moderator, moderates, banned, claimsBarred, messages, showFollowing, showFollowers, postsPrivate }`, with `admin`, `moderator` and `moderates` as in the profile. `banned` is whether a moderator [banned](#bans) the account, which can't then post, comment, like, dislike or send messages. `claimsBarred` is whether a moderator [barred it from claiming hashtags](#barring-a-user-from-claiming). `language` is the code of the language the instance answers the user in, `messages` is whether the user takes part in [messages between users](#post-messages), and `showFollowing` and `showFollowers` are whether they show whom they [follow](#following) and who follows them, and `postsPrivate` is whether only they can list their posts. The [CLI](CLI.md) checks a key with it when you sign in.
 
 ### `GET /languages`
 
@@ -873,7 +875,7 @@ A post that a hashtag's moderator decided about has `moderation`: what moderator
 
 | field | notes |
 | --- | --- |
-| `action` | `tag_removed`: a moderator [removed the hashtag from the post](#a-hashtags-queue). `tag_approved`: one approved the post under it. |
+| `action` | `tag_removed`: a moderator [removed the hashtag from the post](#a-hashtags-decisions). `tag_approved`: one approved the post under it. |
 | `tag` | The hashtag. |
 | `by` | As what the moderator did it: `tag_moderator` (one of the hashtag's own), `server_moderator` or `admin`. Everyone gets this. |
 | `moderator` | Who did it: `{ userId, username }`, or `null` once that account is deleted. Only for a reader who moderates the hashtag (one of its moderators, a server moderator or an admin), who sends their credentials in the headers (`Authorization: Bearer <apiKey>` and `X-User-Id`). Nobody else gets the field, the post's publisher included. |
@@ -986,7 +988,7 @@ How a repost shows:
 - After the compactor's next run, as a new post does ([`POST /store`](#post-store)): from then on the post carries the hashtags, [`GET /content/:contentId`](#get-contentcontentid) lists them in `tags`, and the feeds show the post there.
 - In a feed, a record that is there because of a repost has `repost`: `{ at }`, the time of the repost, which is where the record is placed. In a [following feed](#get-feedfollowing) it also says who reposted: `{ at, by: { userId, username } }`. On such a record `likes` counts the likes since the repost, while `createdAt` and `publisher` are still the post's own.
 - On the post, `GET /content/:contentId` has `reposts`: one item per repost, oldest first, each `{ by: { userId, username }, tags, at }`. `tags` are the hashtags that repost gave and the post still has, and `by` is left out once the reposter's account is deleted. The post's `likes` is its whole count, wherever the likes were made.
-- A hashtag a repost gave is the post's from then on. An update's `tags` are the publisher's own, so the publisher keeps the reposted hashtags through updates and can't drop them. It takes a moderator of the hashtag, a server moderator or an admin to [remove](#a-hashtags-queue) one, and it stays when the reposter deletes their account. The hashtag's rules still apply: an update can lose the post a reposted hashtag its publisher is muted on, or whose blocked words the post now has.
+- A hashtag a repost gave is the post's from then on. An update's `tags` are the publisher's own, so the publisher keeps the reposted hashtags through updates and can't drop them. It takes a moderator of the hashtag, a server moderator or an admin to [remove](#a-hashtags-decisions) one, and it stays when the reposter deletes their account. The hashtag's rules still apply: an update can lose the post a reposted hashtag its publisher is muted on, or whose blocked words the post now has.
 
 #### A post on another server
 
@@ -1724,7 +1726,6 @@ curl "localhost:3000/feed?tags=news,mumbai&hours=24"
 - `format`: optional. `rss` returns the page as an RSS 2.0 document ([below](#feeds-as-rss)). Left out or `json`, it's the JSON this section describes. Any other value gets `400`.
 - `addRelated`: optional. `true` also returns posts under the hashtags [related](#related-hashtags) to the ones asked for: those that tend to be on the same posts. Left out or `false`, the feed is of the hashtags asked for alone.
 - `aiGenerated`: optional. `true` returns only content its publisher declared created with AI, `false` only content declared not created with AI. Left out, the feed returns both. Everything below then applies to the matching content alone, so the page, and an `engaged` feed's turns between tags and fresh slots, are all spent on it.
-- `moderated`: optional. `false` returns only the posts no moderator of their hashtag has approved, which is [that hashtag's queue](#a-hashtags-queue); `true` only those one has. Left out, the feed returns both. It filters as `aiGenerated` does, and the two combine.
 - `cursor`: optional, taken from the previous page's `nextCursor`.
 
 How the feed is assembled:
@@ -1769,19 +1770,19 @@ Each record is `{ contentId, publisher: { userId, username }, mimeType, aiGenera
   - It's `0` on a post with no comments, and on one that never took any. A post whose publisher turned comments off keeps the number it had, though its comments can't be read meanwhile.
   - No feed is ordered by it.
 - `listedUnder` is the hashtag the record is listed under, of those the feed reads: the ones asked for and, with `addRelated`, the ones it added. A post under several of them is in the page once, under one of them.
-- `moderated` is whether a moderator of that hashtag has [approved](#a-hashtags-queue) the post there. It's per hashtag, so the same post can be `true` under one and `false` under another.
+- `moderated` is whether a moderator of that hashtag has [approved](#a-hashtags-decisions) the post there. It's per hashtag, so the same post can be `true` under one and `false` under another. A feed can't be filtered by it.
 - `preview` follows the post's type, as [previews](#previews) lists.
 - `title` is there on a record whose post has a [title](#titles): one line of plain text, to show as it's written. A post without one has no `title`, and on an instance that has titles off (`postTitles` of [`GET /rules`](#get-rules)) no record has.
 - `mentions` is there on a record whose `preview.text` [mentions](#mentions) users: `[{ userId, username }]`, the ones that part of the text names. The preview is cut so that a mention is in it whole or not at all.
 - `publisher` is the user's credit: their id, and the username they registered with, which can't be changed. A feed's credit doesn't have the user's [avatar](#the-avatar): `GET /users/<userId>/avatar` is where it's read.
 - `repost` and `origin` are there only on the records they apply to: `repost` on a record that is there because of a [repost](#post-repost), and `origin` on a repost of a [post on another server](#a-post-on-another-server). A record a repost put there has the likes since the repost, and all of the post's views and dislikes.
 
-**Pagination:** the cursor says where the feed has got to: the last record it returned under each hashtag, with the end of the window, the algorithm, the related hashtags the first page added, the `aiGenerated` and `moderated` filters and the session's seed. In an `engaged` feed it also carries where the feed has got to among each hashtag's fresh posts, and what the first page made of the `engagement`. The next page reads the hashtags' indexes as they are by then, and carries on after those records. So:
+**Pagination:** the cursor says where the feed has got to: the last record it returned under each hashtag, with the end of the window, the algorithm, the related hashtags the first page added, the `aiGenerated` filter and the session's seed. In an `engaged` feed it also carries where the feed has got to among each hashtag's fresh posts, and what the first page made of the `engagement`. The next page reads the hashtags' indexes as they are by then, and carries on after those records. So:
 - Every page is of the first page's window. Posts newer than the first page show when the reader starts over.
 - A post isn't returned twice, and what was deleted, held or taken out of a hashtag since the page before is left out, without anything else shifting. There are four exceptions, which a client can settle by dropping a `contentId` it already has: a post returned in a fresh slot of an `engaged` feed and liked afterwards, a post returned in a `popular` or an `engaged` feed that then lost likes ([`DELETE /like`](#delete-like)) and so moved back in the order, a post returned in an `engaged` feed because it matched, which then lost the hashtag it matched by, and, in an `engaged` feed of several hashtags, a post that lost the hashtag it was returned under and still carries another (in a `popular` or a `chronological` one, only where a [repost](#post-repost) gave it one of the two).
 - What the compactor has applied since the page before shows: new counts of likes, views and dislikes, and what moderators approved or removed.
 - A session can miss a post that came to be ahead of where it had got to: one liked past that point between two pages of a `popular` or an `engaged` feed, or one that reached the index late. It's there when the reader starts over.
-- Later pages must ask for the same `tags`, `hours`, `algorithm`, `addRelated`, `aiGenerated` and `moderated`, otherwise `400`. They needn't send `engagement` or the same `format`: the cursor carries the first, and the second is only how the page is written.
+- Later pages must ask for the same `tags`, `hours`, `algorithm`, `addRelated` and `aiGenerated`, otherwise `400`. They needn't send `engagement` or the same `format`: the cursor carries the first, and the second is only how the page is written.
 - A cursor doesn't expire. One issued by an earlier release of the server gets `410`, and the client should start over; one that isn't valid gets `400`.
 
 **Limits:** a feed needs no key, so it's limited by the address it's asked from, and by how many feeds the instance is answering:
@@ -1861,7 +1862,7 @@ What the feed does with it:
 3. The newest first. The first page starts with the 2 newest posts that match, whatever their likes: one hashtag gives both in a feed of one, and in a feed of several each comes from the hashtag whose turn it is.
 4. Among the rest. After that, each hashtag's 3rd pick on a page, and every 3rd after that, is a post that matches: those that match most first, and those that match as much as each other in an order of the session's own. Neither their likes nor their age decides. Where such a pick is also a fresh slot, it's the matching post's. A hashtag with none left picks as it would without them.
 
-The feed is still of the `tags` asked for and of its window, with `addRelated`, `aiGenerated` and `moderated` as in any feed. Matching brings a post forward in the feed, and adds none to it: a post under `#cats` alone isn't in a feed of `#news`, however much the reader views `#cats`.
+The feed is still of the `tags` asked for and of its window, with `addRelated` and `aiGenerated` as in any feed. Matching brings a post forward in the feed, and adds none to it: a post under `#cats` alone isn't in a feed of `#news`, however much the reader views `#cats`.
 
 The response has the shape of a `popular` feed's, and is shown the same way: `records` is one list, in the order the posts were picked, with the newest posts that match first on the first page. It isn't in the order of likes, and a client shouldn't sort it into one.
 
@@ -2391,16 +2392,17 @@ The hashtag's moderators keep them, and so can server moderators and admins, on 
 
 A rule that isn't one of this hashtag's gets `404` from `PATCH` and `wasThere: false` from `DELETE`, though it be another hashtag's. What gets `400` is as for the server's rules.
 
-As with the server's rules, no post is checked against them: they're what a moderator goes by when [approving a post or removing the hashtag from it](#a-hashtags-queue), and what the `reason` of a removal can point to.
+As with the server's rules, no post is checked against them: they're what a moderator goes by when [approving a post or removing the hashtag from it](#a-hashtags-decisions), and what the `reason` of a removal can point to.
 
 ## Moderation
 
 The server's admins, its server moderators and each hashtag's moderators decide what's published, and under which hashtags. Their rules are checked when a post or an update is written, and what they decide about a post is written into the feed index, so feeds never consult the database for any of it and it costs readers nothing.
 
-There are three queues to decide on. The first two hold [comments](#comments) as well as posts, in one list:
+There are two queues to decide on. They hold [comments](#comments) as well as posts, in one list:
 - [The moderation queue](#the-moderation-queue) holds the posts, under any hashtag, and the comments that the server didn't trust enough to publish. They aren't published until a server moderator or an admin accepts them.
 - [The report queue](#the-report-queue) holds the published posts and comments that users reported, until a server moderator or an admin accepts or deletes them. They stay published while they wait.
-- [Each hashtag's queue](#a-hashtags-queue) is every post published under the hashtag that none of its moderators has decided on yet. Those posts are published all along. Comments aren't in it.
+
+A hashtag has no queue of its own. Its moderators [approve posts under it, or remove it from them](#a-hashtags-decisions).
 
 **Admins** can delete any content (`DELETE /content/:contentId`) and any comment, accept or reject the posts and comments in the moderation queue, appoint and remove server moderators and tag moderators, keep the server's list of blocked words, and make other users admins or revoke the role. They can also do whatever a server moderator can, and whatever a tag moderator can on every hashtag, and they [register users](#post-register) without a challenge.
 
@@ -2415,7 +2417,7 @@ Admins and moderators can do all of it with the [CLI](CLI.md) the server ships, 
 **Tag moderators** moderate one or more hashtags: an admin or one of the hashtag's moderators appointed them to it, or they [claimed it](#claiming-a-hashtag) when it had none ([below](#a-hashtags-moderators)). For each of those, they can:
 - keep the hashtag's list of blocked words;
 - mute users on the hashtag, so that the user's new posts and updates don't get it;
-- work through [the hashtag's queue](#a-hashtags-queue): approve the content under it, or remove the hashtag from content;
+- [decide on posts](#a-hashtags-decisions): approve content under the hashtag, or remove the hashtag from content;
 - read, in [the hashtag's log](#a-hashtags-log), which moderator made each of those decisions;
 - set the hashtag's [rules](#a-hashtags-rules);
 - appoint other moderators of the hashtag, and remove the ones who became one after them.
@@ -2593,7 +2595,7 @@ A server that deletes nothing on arrival (`TRUST_SCORE_DELETE_BELOW=0`) refuses 
 A post whose trust score is between the two thresholds is stored, but not published: `POST /store` answers `202` with `status: "pending_review"`, and the post is in no feed, not even its publisher's followers'. Only its publisher, server moderators and admins can read it ([`GET /content/:contentId`](#get-contentcontentid)), which counts no [view](#views), and nobody can like or dislike it.
 
 Server moderators and admins read the queue with `GET /moderation/queue`, longest waiting first, and decide on each post:
-- Accept (`POST /moderation/queue/:contentId/accept`) publishes it, under its hashtags and to its publisher's followers, as posted when it was sent: its `createdAt` doesn't change. It can be read at once, and is in feeds after the compactor's next run, like any post. It then waits in each of its hashtags' queues like any published post.
+- Accept (`POST /moderation/queue/:contentId/accept`) publishes it, under its hashtags and to its publisher's followers, as posted when it was sent: its `createdAt` doesn't change. It can be read at once, and is in feeds after the compactor's next run, like any post. Under each of its hashtags it's unmoderated, like any published post.
 - Reject (`POST /moderation/queue/:contentId/reject`) takes it down, as `DELETE /content` does.
 
 The publisher can update a held post, or delete it. Each update is scored again:
@@ -2631,25 +2633,19 @@ What happens next:
 
 A comment that its author, the post's publisher or an admin deletes leaves the queue, and so do the comments of a post that is deleted. A post's reports and its comments' are decided on apart: accepting a post settles none of its comments' reports.
 
-### A hashtag's queue
+### A hashtag's decisions
 
-Every post is published under its hashtags unmoderated. Each record of a hashtag's feed says so: `moderated` is `false` until one of the hashtag's moderators approves the post there. So a hashtag's queue is its feed without the approved posts, and is read like any feed, by anyone:
+Every post is published under its hashtags unmoderated. Each record of a hashtag's feed says so: `moderated` is `false` until one of the hashtag's moderators approves the post there. There is no queue of the posts that wait, and a feed can't be filtered by `moderated`.
 
-```bash
-curl "localhost:3000/feed?tags=news&moderated=false&hours=2160"
-```
-
-A feed is of its window, which is the past day unless it says. So a queue asks for the widest one, `hours=2160` (90 days), to get every post that waits and not only the last day's.
-
-A moderator of the hashtag, a server moderator or an admin takes a post out of its queue in one of two ways:
-- Approve it (`PUT /content/:contentId/tags/:tag`). Its records under that hashtag are `moderated: true` from then on. The approval is of the post as it was, so an update of the post puts it back in the queue.
+A moderator of the hashtag, a server moderator or an admin decides on a post in one of two ways:
+- Approve it (`PUT /content/:contentId/tags/:tag`). Its records under that hashtag are `moderated: true` from then on. The approval is of the post as it was, so an update of the post makes it unmoderated again.
 - Remove the hashtag from it (`DELETE /content/:contentId/tags/:tag`). The post leaves the hashtag's feeds, and loses the hashtag for good: the publisher's updates don't get it back (`removedTags` gives the reason `removed`). The moderator can say why, with `{ "reason": "..." }`.
 
 Each of the two is written down on the post, where [`GET /content/:contentId`](#get-contentcontentid) gives it to whoever reads the post, as `moderation`: which hashtag was removed or approved, as what the moderator did it, when, and the reason a removal was given. Who the moderator was is given only to those who moderate the hashtag. All of a hashtag's decisions are its [log](#a-hashtags-log).
 
 Both are recorded at once, and show in the hashtag's feeds after the compactor's next run, which applies them: it flags the post as moderated in the hashtag's index, or takes the hashtag off the post.
 
-Moderation is per hashtag: a post under `#news` and `#mumbai` waits in both queues, and approving it under one leaves it in the other's. A feed of several hashtags with `moderated=false` returns the posts not approved under at least one of the hashtags asked for.
+Moderation is per hashtag: a post under `#news` and `#mumbai` is unmoderated under both, and approving it under one leaves it unmoderated under the other.
 
 ### A hashtag's log
 

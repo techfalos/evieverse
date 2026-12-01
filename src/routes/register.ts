@@ -50,6 +50,8 @@ const UpdateBody = Credentials.extend({
   /** Whether anyone can list whom the user follows, and who follows them (see routes/follow.ts). */
   showFollowing: Flag.optional(),
   showFollowers: Flag.optional(),
+  /** Whether only the user can list their posts (GET /users/:userId/posts). Their posts are still read by id. */
+  postsPrivate: Flag.optional(),
   /**
    * What the user says of themselves on their profile (src/profile.ts), in the format a post's text
    * is in. Null takes it away, and so does an empty string, which is all a form field can send.
@@ -166,7 +168,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps) {
     const { userId } = Params.parse(req.params);
     const user = await db
       .selectFrom('users')
-      .select(['id', 'username', 'created_at', 'admin', 'moderator', 'show_following', 'show_followers', 'bio', 'links', 'avatar_id', 'splash_id', 'banned_at'])
+      .select(['id', 'username', 'created_at', 'admin', 'moderator', 'show_following', 'show_followers', 'posts_private', 'bio', 'links', 'avatar_id', 'splash_id', 'banned_at'])
       .where('id', '=', userId)
       .where('deleted_at', 'is', null)
       .executeTakeFirst();
@@ -182,6 +184,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps) {
       moderates: await moderatedBy(userId),
       showFollowing: user.show_following === 1,
       showFollowers: user.show_followers === 1,
+      postsPrivate: user.posts_private === 1,
     };
   });
 
@@ -203,6 +206,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps) {
       messages: user.messages,
       showFollowing: user.showFollowing,
       showFollowers: user.showFollowers,
+      postsPrivate: user.postsPrivate,
       banned: user.banned,
       claimsBarred: user.claimsBarred,
     };
@@ -237,7 +241,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps) {
     const user = await authenticate(db, req, body);
     if (user.id !== userId) throw forbidden(msg('user.update_own_only'));
     if (body.username !== undefined && body.username !== user.username) throw badRequest(msg('user.username_fixed'));
-    if ([body.language, body.messages, body.showFollowing, body.showFollowers, body.bio, body.links].every((value) => value === undefined)) {
+    if ([body.language, body.messages, body.showFollowing, body.showFollowers, body.postsPrivate, body.bio, body.links].every((value) => value === undefined)) {
       throw badRequest(msg('user.nothing_to_update'));
     }
     // What the request makes of each, where it names it: null for a bio or links that are taken away.
@@ -251,12 +255,14 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps) {
     const messages = body.messages ?? user.messages;
     const showFollowing = body.showFollowing ?? user.showFollowing;
     const showFollowers = body.showFollowers ?? user.showFollowers;
+    const postsPrivate = body.postsPrivate ?? user.postsPrivate;
     // One statement, so a request that changes several things changes them all or none.
     const changes = {
       ...(body.language !== undefined && { language }),
       ...(body.messages !== undefined && { messages: messages ? 1 : 0 }),
       ...(body.showFollowing !== undefined && { show_following: showFollowing ? 1 : 0 }),
       ...(body.showFollowers !== undefined && { show_followers: showFollowers ? 1 : 0 }),
+      ...(body.postsPrivate !== undefined && { posts_private: postsPrivate ? 1 : 0 }),
       ...(bio !== undefined && { bio }),
       ...(links !== undefined && { links: storedLinks(links) }),
     };
@@ -266,7 +272,7 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDeps) {
     const profile = await db.selectFrom('users').select(['id', 'bio', 'links', 'avatar_id', 'splash_id']).where('id', '=', userId).where('deleted_at', 'is', null).executeTakeFirst();
     // Deleted while this request was under way.
     if (!profile) throw notFound(msg('user.not_found'));
-    return { userId, username: user.username, language, messages, showFollowing, showFollowers, ...profileOf(profile, config.publicBaseUrl) };
+    return { userId, username: user.username, language, messages, showFollowing, showFollowers, postsPrivate, ...profileOf(profile, config.publicBaseUrl) };
   });
 
   /**

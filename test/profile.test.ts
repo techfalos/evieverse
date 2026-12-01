@@ -100,6 +100,7 @@ for (const target of TARGETS) {
         messages: true,
         showFollowing: false,
         showFollowers: false,
+        postsPrivate: false,
         bio: 'Reporter in **Mumbai**.\nOpinions my own.',
         links: ['https://example.com/alice', 'http://social.example/@alice'],
         avatarUrl: null,
@@ -136,6 +137,27 @@ for (const target of TARGETS) {
       // Nor does one that names another username, which is nobody's to change.
       expect(await refused(update(alice, { username: 'alicia', bio: 'Shorter.' }))).toEqual([400, "a username can't be changed: an account keeps the name it was registered with"]);
       expect(await profile(alice.userId)).toMatchObject({ username: 'alice', bio: 'x'.repeat(MAX_BIO_CHARS) });
+    });
+
+    it("keeps a user's post history private to them, where their posts are still read by id", async () => {
+      ctx = await createTestContext(target);
+      const alice = await ctx.register('alice');
+      const bob = await ctx.register('bob');
+      const id = await post(alice, 'Hello #news');
+      await ctx.compact();
+      expect(ids(await posts(alice.userId))).toEqual([id]);
+
+      expect(ok(await update(alice, { postsPrivate: true }))).toMatchObject({ postsPrivate: true });
+      expect(ok(await req(null, 'GET', `/users/${alice.userId}`))).toMatchObject({ postsPrivate: true });
+      // Refused to anyone else, with a key or without one.
+      expect((await req(null, 'GET', `/users/${alice.userId}/posts`)).statusCode).toBe(403);
+      expect((await req(bob, 'GET', `/users/${alice.userId}/posts`)).statusCode).toBe(403);
+      // Alice lists them herself, and a post of hers is still read by its id.
+      expect(ids(ok(await req(alice, 'GET', `/users/${alice.userId}/posts`)))).toEqual([id]);
+      expect((await req(null, 'GET', `/content/${id}`)).statusCode).toBe(200);
+
+      ok(await update(alice, { postsPrivate: false }));
+      expect(ids(await posts(alice.userId))).toEqual([id]);
     });
 
     it('sends a bio, links and an avatar through the trust plugins, and saves only what they trust', async () => {

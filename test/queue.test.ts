@@ -227,7 +227,7 @@ for (const target of TARGETS) {
       expect((await req(root, 'PUT', '/moderators/mod')).statusCode).toBe(400);
       expect(await moderators()).toEqual([{ userId: mod.userId, username: 'mod' }]);
       expect(await profile(mod)).toMatchObject({ admin: false, moderator: true, moderates: [] });
-      expect(await whoami(mod)).toEqual({ userId: mod.userId, username: 'mod', language: 'en', admin: false, moderator: true, moderates: [], messages: true, showFollowing: false, showFollowers: false, banned: false, claimsBarred: false });
+      expect(await whoami(mod)).toEqual({ userId: mod.userId, username: 'mod', language: 'en', admin: false, moderator: true, moderates: [], messages: true, showFollowing: false, showFollowers: false, postsPrivate: false, banned: false, claimsBarred: false });
       // An admin isn't one, and doesn't need to be.
       expect(await profile(root)).toMatchObject({ admin: true, moderator: false });
       expect((await req(mod, 'GET', '/moderators')).statusCode).toBe(403);
@@ -781,7 +781,7 @@ for (const target of TARGETS) {
       expect(await feedOf('news')).toEqual([]);
     });
 
-    it("flags each record of a hashtag's feed as moderated or not, and leaves the hashtag's queue to moderated=false", async () => {
+    it("flags each record of a hashtag's feed as moderated or not", async () => {
       ctx = await createTestContext(target);
       const root = await admin();
       const mod = await ctx.register('mod');
@@ -801,11 +801,9 @@ for (const target of TARGETS) {
       const c = ok(await store(alice, 'Third #news #weather')).contentId;
       await ctx.compactor.runOnce();
 
-      // Every post is published unmoderated, which is what puts it in the queue of each of its hashtags.
+      // Every post is published unmoderated.
       const all = { [a]: false, [b]: false, [c]: false };
       expect(await flagsOf('news')).toEqual(all);
-      expect(await flagsOf('news', '&moderated=false')).toEqual(all);
-      expect(await flagsOf('news', '&moderated=true')).toEqual({});
 
       // The hashtag's moderators, and admins, approve what is under it.
       expect((await approve(null, a)).statusCode).toBe(401);
@@ -825,13 +823,7 @@ for (const target of TARGETS) {
       const appliedAt = ctx.clock.now;
       expect(await decisions()).toEqual([[a, 'news', 'approved', appliedAt], [c, 'news', 'approved', appliedAt]].sort());
       expect(await flagsOf('news')).toEqual(approved);
-      expect(await flagsOf('news', '&moderated=false')).toEqual({ [b]: false });
-      expect(await flagsOf('news', '&moderated=true')).toEqual({ [a]: true, [c]: true });
       expect(await flagsOf('mumbai')).toEqual({ [a]: false, [b]: false });
-      // Across hashtags, a post waits under those it isn't approved under.
-      const both = await feed('tags=news,mumbai&moderated=false');
-      expect(ids(records(both, 'news'))).toEqual([b]);
-      expect(ids(records(both, 'mumbai'))).toContain(a);
 
       // Nothing the compactor does afterwards undoes it: not a later run, nor a like, nor a rebuild.
       await ctx.compact();
@@ -845,9 +837,8 @@ for (const target of TARGETS) {
       ctx.clock.now += 1000;
       await ctx.compactor.runOnce({ rebuild: true });
       expect(await flagsOf('news')).toEqual(approved);
-      expect(await flagsOf('news', '&moderated=false')).toEqual({ [b]: false });
 
-      // An approval is of the post as it was: an update puts it back in the queue, until it is approved again.
+      // An approval is of the post as it was: an update makes it unmoderated again, until it is approved again.
       ctx.clock.now += 1000;
       ok(await store(alice, 'First, corrected #news #mumbai', { contentId: a }), 200);
       expect(await decisions()).toEqual([[c, 'news', 'approved', expect.any(Number)]]);
@@ -865,7 +856,7 @@ for (const target of TARGETS) {
       await ctx.compact();
       expect(await flagsOf('news')).toEqual({ ...approved, [a]: false });
 
-      // Removing the hashtag is the other way out of the queue, also for a post that was approved. The
+      // Removing the hashtag works also for a post that was approved. The
       // compactor's next run takes the post out of the hashtag's feed.
       expect(ok(await req(mod, 'DELETE', `/content/${b}/tags/news`), 200)).toMatchObject({ tags: ['mumbai'] });
       expect(ok(await req(mod, 'DELETE', `/content/${c}/tags/news`), 200)).toMatchObject({ tags: ['weather'] });
@@ -873,7 +864,6 @@ for (const target of TARGETS) {
       expect(await decisions()).toEqual([[b, 'news', 'removed', null], [c, 'news', 'removed', null]].sort());
       await ctx.compact();
       expect(await flagsOf('news')).toEqual({ [a]: false });
-      expect(await flagsOf('news', '&moderated=true')).toEqual({});
       await ctx.compact();
       expect(await flagsOf('news')).toEqual({ [a]: false });
       expect((await feedOf('weather')).map((i) => [i.contentId, i.tags, i.moderated])).toEqual([[c, ['weather'], false]]);
@@ -893,41 +883,32 @@ for (const target of TARGETS) {
       for (let n = 3; n < 5; n++) await post(n);
       await ctx.compactor.runOnce();
 
-      const first = await feed('tags=news&moderated=false');
+      const first = await feed('tags=news');
       expect(ids(records(first, 'news'))).toEqual([posted[4], posted[3]]);
       expect(first.nextCursor).toBeTruthy();
       // One post the session has shown is approved, and one it hasn't reached.
       for (const id of [posted[3]!, posted[2]!]) ok(await req(root, 'PUT', `/content/${id}/tags/news`));
       await ctx.compact();
 
-      // The queue is what is left to decide, to the session under way as to one that starts now.
+      // The session under way reads the rest as it is now: approved posts stay in the feed, flagged.
       const rest = async () => {
         const seen: Feed['records'] = [];
         for (let cursor = first.nextCursor; cursor; ) {
-          const page = await feed(`tags=news&moderated=false&cursor=${cursor}`);
+          const page = await feed(`tags=news&cursor=${cursor}`);
           seen.push(...records(page, 'news'));
           cursor = page.nextCursor;
         }
         return seen;
       };
       const seen = await rest();
-      expect(ids(seen)).toEqual([posted[1], posted[0]]);
-      expect(seen.every((i) => i.moderated === false)).toBe(true);
-      expect(ids(records(await feed('tags=news&moderated=false&limit=10'), 'news'))).toEqual([posted[4], posted[1], posted[0]]);
+      expect(seen.map((i) => [i.contentId, i.moderated])).toEqual([[posted[2], true], [posted[1], false], [posted[0], false]]);
 
-      for (const other of ['', '&moderated=true']) {
-        const res = await ctx.app.inject({ method: 'GET', url: `/feed?tags=news${other}&cursor=${first.nextCursor}` });
-        expect([res.statusCode, res.json().error]).toEqual([400, 'cursor does not match the requested tags/hours/algorithm/addRelated/aiGenerated/moderated']);
-      }
-      expect((await ctx.app.inject({ method: 'GET', url: '/feed?tags=news&moderated=maybe' })).statusCode).toBe(400);
+      // A cursor carries on the feed it was given for.
+      const res = await ctx.app.inject({ method: 'GET', url: `/feed?tags=news&aiGenerated=true&cursor=${first.nextCursor}` });
+      expect([res.statusCode, res.json().error]).toEqual([400, 'cursor does not match the requested tags/hours/algorithm/addRelated/aiGenerated']);
 
-      // Once everything is decided, the session's next page is the end of an empty queue.
-      for (const id of [posted[4]!, posted[1]!, posted[0]!]) ok(await req(root, 'PUT', `/content/${id}/tags/news`));
-      await ctx.compact();
-      expect(await rest()).toEqual([]);
-      expect(await feed(`tags=news&moderated=false&cursor=${first.nextCursor}`)).toMatchObject({ count: 0, truncated: false, nextCursor: null });
-      expect((await feed('tags=news&moderated=false')).count).toBe(0);
-      expect(Object.keys(await flagsOf('news', '&moderated=true&limit=5')).sort()).toEqual([...posted].sort());
+      // The feed has no filter on moderation: `moderated` is not a parameter, and is ignored.
+      expect(ids(records(await feed('tags=news&moderated=false&limit=10'), 'news'))).toEqual([posted[4], posted[3], posted[2], posted[1], posted[0]]);
     });
   });
 }

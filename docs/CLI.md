@@ -128,8 +128,7 @@ Server moderators and admins can run these on every hashtag.
 | `mute list <tag> [--limit <n>] [--cursor <cursor>]` | The users muted on a hashtag, most recently muted first.                                                                     |
 | `mute add <tag> <userId>`                           | Mutes a user on a hashtag: their new posts and updates don't get it.                                                         |
 | `mute remove <tag> <userId>`                        | Unmutes a user on a hashtag.                                                                                                 |
-| `tag queue <tag> [--limit <n>] [--cursor <cursor>]` | [The hashtag's queue](API.md#a-hashtags-queue): the posts under it that no moderator has approved, or removed it from, yet.  |
-| `tag approve <contentId> <tag>`                     | Approves content under a hashtag, which takes it out of the hashtag's queue until it's updated.                              |
+| `tag approve <contentId> <tag>`                     | Approves content under a hashtag, until it's updated ([API.md](API.md#a-hashtags-decisions)).                                |
 | `tag remove <contentId> <tag> [--mute] [--reason <text>]` | Removes a hashtag from content, for good: updates don't get it back. With `--mute`, also mutes its publisher on the hashtag. With `--reason`, says why (quote it): the reason is kept with the post, where anyone who reads the post reads it. |
 | `tag-rules add <tag> <text> [--position <n>]`       | Adds a rule to a hashtag's [rules](API.md#a-hashtags-rules) (quote the text). It goes at the end of the list, or with `--position`, at that place, counted from 1. |
 | `tag-rules update <tag> <ruleId> [--text <text>] [--position <n>]` | Changes one of a hashtag's rules: with `--text`, what it says, and with `--position`, its place in the list. |
@@ -238,10 +237,9 @@ evieverse words add --tag news '/垃圾|广告/'              # a pattern, in si
 
 A pattern is a regular expression between slashes, which matches anywhere in a text ([API.md](API.md#blocked-words)). Put it in single quotes, so the shell passes it on as it's written. `words list` shows it with its slashes, and `words remove` takes it the same way.
 
-Work through a hashtag's queue:
+Decide on posts under a hashtag:
 
 ```bash
-evieverse tag queue news
 evieverse tag approve 5c06badf-… news
 evieverse tag remove 5c06badf-… news --mute              # and mute its publisher on #news
 evieverse tag remove 5c06badf-… news --reason "Not news" # and say why, on the post

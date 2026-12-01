@@ -23,8 +23,6 @@ export interface CursorState {
   algorithm: FeedAlgorithm;
   /** The feed's filter on content created with AI, which later pages must keep; undefined when it has none. */
   aiGenerated?: boolean;
-  /** The same for the filter on moderated records. */
-  moderated?: boolean;
   /** Per tag, the last record the feed took from its ordered list or passed over; null when it took none. */
   after: (Boundary | null)[];
   /**

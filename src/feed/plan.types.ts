@@ -17,8 +17,6 @@ export interface PlanOptions {
   fresh?: FreshOptions;
   /** Only records created with AI (true) or without (false); omitted, both. */
   aiGenerated?: boolean;
-  /** Only records a moderator of their hashtag approved (true), or those none has yet (false), which is the hashtag's moderation queue; omitted, both. */
-  moderated?: boolean;
   /** What the engaged algorithm goes by; omitted, or with no content that matches, its tags take turns giving their most liked records, with fresh slots. No other algorithm reads it. */
   engaged?: EngagedOptions;
 }

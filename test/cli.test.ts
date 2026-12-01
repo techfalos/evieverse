@@ -19,7 +19,6 @@ import { setAdmin } from '../src/moderation/policy.js';
 import { RELEASE } from '../src/release.js';
 import { loadCliRelease } from '../src/routes/cli.js';
 import type { CliRelease } from '../src/routes/cli.types.js';
-import { DAY } from '../src/time.js';
 import { as, createTestContext, PNG, post, storeText, TARGETS, type TestContext, type User } from './helpers.js';
 
 const exec = promisify(execFile);
@@ -142,8 +141,8 @@ for (const target of TARGETS) {
 
       expect((await req(null, 'GET', '/whoami')).statusCode).toBe(401);
       expect((await req({ userId: carol.userId, apiKey: root.apiKey }, 'GET', '/whoami')).statusCode).toBe(401);
-      expect(ok(await req(root, 'GET', '/whoami'))).toEqual({ userId: root.userId, username: 'root', language: 'en', admin: true, moderator: false, moderates: [], messages: true, showFollowing: false, showFollowers: false, banned: false, claimsBarred: false });
-      expect(ok(await req(carol, 'GET', '/whoami'))).toEqual({ userId: carol.userId, username: 'carol', language: 'en', admin: false, moderator: false, moderates: ['news', 'sports'], messages: true, showFollowing: false, showFollowers: false, banned: false, claimsBarred: false });
+      expect(ok(await req(root, 'GET', '/whoami'))).toEqual({ userId: root.userId, username: 'root', language: 'en', admin: true, moderator: false, moderates: [], messages: true, showFollowing: false, showFollowers: false, postsPrivate: false, banned: false, claimsBarred: false });
+      expect(ok(await req(carol, 'GET', '/whoami'))).toEqual({ userId: carol.userId, username: 'carol', language: 'en', admin: false, moderator: false, moderates: ['news', 'sports'], messages: true, showFollowing: false, showFollowers: false, postsPrivate: false, banned: false, claimsBarred: false });
       ok(await req(root, 'PUT', `/moderators/${carol.userId}`), 201);
       expect(ok(await req(carol, 'GET', '/whoami'))).toMatchObject({ admin: false, moderator: true, moderates: ['news', 'sports'] });
     });
@@ -165,7 +164,7 @@ for (const target of TARGETS) {
       const env = { BOOTSTRAP_ADMIN: JSON.stringify(first.admin) };
       expect(await bootstrapAdmin(ctx.db, env)).toEqual({ userId: first.admin.userId, username: 'operator', created: true, keyChanged: true, keyReplaced: false });
       // An account the operator set up registered in no language, so it is answered in the server's default.
-      expect(ok(await whoami(first.user))).toEqual({ userId: first.admin.userId, username: 'operator', language: 'en', admin: true, moderator: false, moderates: [], messages: true, showFollowing: false, showFollowers: false, banned: false, claimsBarred: false });
+      expect(ok(await whoami(first.user))).toEqual({ userId: first.admin.userId, username: 'operator', language: 'en', admin: true, moderator: false, moderates: [], messages: true, showFollowing: false, showFollowers: false, postsPrivate: false, banned: false, claimsBarred: false });
 
       // Every later deploy runs it again, and changes nothing: not the account's name, either, whatever a deploy names it since.
       expect(await bootstrapAdmin(ctx.db, env)).toEqual({ userId: first.admin.userId, username: 'operator', created: false, keyChanged: false, keyReplaced: false });
@@ -447,7 +446,7 @@ describe('the CLI', () => {
     expect((await cli(['login', SERVER, bob.userId, '--profile', 'work'], { env: { EVIEVERSE_API_KEY: bob.apiKey } })).code).toBe(0);
     expect(await ran('profiles')).toBe(`default  ${SERVER}  alice\nwork     ${SERVER}  bob`);
     expect(await cli(['whoami'])).toMatchObject({ code: 1, err: 'evieverse: there are several profiles (default, work): choose one with --profile <name> or EVIEVERSE_PROFILE' });
-    expect(await json('--profile=work', 'whoami')).toEqual({ profile: 'work', server: SERVER, userId: bob.userId, username: 'bob', language: 'en', admin: false, moderator: false, moderates: [], messages: true, showFollowing: false, showFollowers: false, banned: false, claimsBarred: false });
+    expect(await json('--profile=work', 'whoami')).toEqual({ profile: 'work', server: SERVER, userId: bob.userId, username: 'bob', language: 'en', admin: false, moderator: false, moderates: [], messages: true, showFollowing: false, showFollowers: false, postsPrivate: false, banned: false, claimsBarred: false });
     expect((await cli(['whoami'], { env: { EVIEVERSE_PROFILE: 'default' } })).out).toContain('alice');
     expect(await cli(['whoami', '--profile', 'nobody'])).toMatchObject({ code: 1 });
     expect(await cli(['whoami', '--profile', '../default'])).toMatchObject({ code: 2 });
@@ -807,30 +806,16 @@ describe('the CLI', () => {
     await by('root', 'moderators', 'add', 'news', carol.userId);
     await by('root', 'words', 'add', '--server', 'spam');
 
-    // A hashtag's queue: what is under it that none of its moderators has approved, or removed it from.
-    expect(await by('carol', 'tag', 'queue', 'news')).toBe('Nothing under #news waits for a moderator.');
-    // It is everything that waits under the hashtag, however old: not the last day's posts, which is what a feed is of unless it says.
-    ctx.clock.now -= 30 * DAY;
     const old = await post(ctx, alice, 'Last month #news');
-    ctx.clock.now += 30 * DAY;
-    await ctx.compact();
-    expect(await by('carol', 'tag', 'queue', 'news')).toMatch(new RegExp(`^${old}  alice  2026-\\S+  Last month #news$`));
     expect(await by('carol', 'tag', 'approve', old, 'news')).toBe(`Approved ${old} under #news.`);
     const first = await post(ctx, alice, 'Flooding closes roads #news #mumbai');
     ctx.clock.now += 1000;
     const second = await post(ctx, alice, 'Rumours of more rain #news #mumbai');
-    // The compactor's next run puts the posts in the queue, and takes out the one that was approved.
-    await ctx.compact();
-    const waiting = (await by('carol', 'tag', 'queue', 'news')).split('\n');
-    expect(waiting).toHaveLength(2);
-    expect(waiting.find((line) => line.startsWith(first))).toMatch(new RegExp(`^${first}  alice  2026-\\S+  Flooding closes roads #news #mumbai$`));
-    expect(await by('carol', 'tag', 'queue', 'news', '--limit', '1')).toMatch(/\nThere are more: --cursor \S+$/);
     expect(await by('carol', 'tag', 'approve', first, 'news')).toBe(`Approved ${first} under #news.`);
     expect(await by('carol', 'tag', 'approve', first, 'news')).toBe(`${first} was already approved under #news.`);
     expect(await refused('carol', 'tag', 'approve', first, 'mumbai')).toMatchObject({ code: 1, err: 'evieverse: only an admin, a server moderator or a moderator of #mumbai can do this' });
     expect(await by('carol', 'tag', 'remove', second, 'news')).toBe(`Removed #news from ${second}: it's now under #mumbai.`);
     await ctx.compact();
-    expect(await by('carol', 'tag', 'queue', 'news')).toBe('Nothing under #news waits for a moderator.');
 
     // The server's queue: the posts a trust score held back, for admins and the server moderators they appoint.
     const NOT_A_MODERATOR = 'evieverse: only an admin or a server moderator can do this';
@@ -873,9 +858,6 @@ describe('the CLI', () => {
     expect(await by('root', 'server-moderators', 'remove', dave.userId)).toBe(`${dave.userId} is no longer a server moderator.`);
     expect(await by('root', 'server-moderators', 'remove', dave.userId)).toBe(`${dave.userId} wasn't a server moderator.`);
     expect(await refused('dave', 'queue', 'list')).toMatchObject({ code: 1, err: NOT_A_MODERATOR });
-    // What an admin accepted is published unmoderated, so it waits for the hashtag's moderators next.
-    await ctx.compact();
-    expect(await by('carol', 'tag', 'queue', 'news')).toMatch(new RegExp(`^${held}  alice  2026-\\S+  Free spam #news$`));
   });
 
   it('reports a post, and works through the report queue', async () => {
@@ -1477,7 +1459,7 @@ describe('the CLI', () => {
     await writeProfile(home, 'alice', { server, ...alice });
     const env = { ...process.env, EVIEVERSE_HOME: home, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}` };
     const evieverse = join(home, 'bin', 'evieverse');
-    const whoami = { profile: 'alice', server, userId: alice.userId, username: 'alice', language: 'en', admin: false, moderator: false, moderates: [], messages: true, showFollowing: false, showFollowers: false, banned: false, claimsBarred: false };
+    const whoami = { profile: 'alice', server, userId: alice.userId, username: 'alice', language: 'en', admin: false, moderator: false, moderates: [], messages: true, showFollowing: false, showFollowers: false, postsPrivate: false, banned: false, claimsBarred: false };
 
     const install = await exec('sh', ['-c', `curl -fsSL ${server}/cli/install.sh | sh`], { env });
     expect(install.stdout).toContain(`Installed evieverse ${shipped.version} in ${join(home, 'bin')}`);

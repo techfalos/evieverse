@@ -69,7 +69,6 @@ export function encodeCursor(s: CursorState): string {
     r: s.related,
     al: s.algorithm,
     ai: s.aiGenerated,
-    mo: s.moderated,
     s: s.seed,
     p: s.after.map((b): RawBoundary => b && [b.likes, b.createdAt, b.contentId]),
     f: s.freshAfter,
@@ -98,7 +97,6 @@ export function decodeCursor(cursor: string): CursorState {
     r?: string[];
     al: FeedAlgorithm;
     ai?: boolean;
-    mo?: boolean;
     s: number;
     p: RawBoundary[];
     f: (number | null)[];
@@ -121,8 +119,7 @@ export function decodeCursor(cursor: string): CursorState {
       !(Array.isArray(raw.p) && raw.p.every(isPlace)) ||
       !(Array.isArray(raw.f) && raw.f.every((k) => k === null || isCount(k))) ||
       (raw.r !== undefined && !(Array.isArray(raw.r) && raw.r.every((t) => typeof t === 'string' && normalizeTag(t) === t))) ||
-      (raw.ai !== undefined && typeof raw.ai !== 'boolean') ||
-      (raw.mo !== undefined && typeof raw.mo !== 'boolean')
+      (raw.ai !== undefined && typeof raw.ai !== 'boolean')
     ) {
       throw new Error();
     }
@@ -133,7 +130,6 @@ export function decodeCursor(cursor: string): CursorState {
       related: raw.r,
       algorithm: raw.al,
       aiGenerated: raw.ai,
-      moderated: raw.mo,
       after: raw.p.map((b): Boundary | null => b && { likes: b[0], createdAt: b[1], contentId: b[2] }),
       seed: raw.s,
       freshAfter: raw.f,

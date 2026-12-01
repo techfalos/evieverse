@@ -134,6 +134,7 @@ async function verifyApiKey(db: Db, userId: string, apiKey: string, languages: L
       'users.messages',
       'users.show_following',
       'users.show_followers',
+      'users.posts_private',
       'users.banned_at',
       'users.claims_barred_at',
     ])
@@ -153,6 +154,7 @@ async function verifyApiKey(db: Db, userId: string, apiKey: string, languages: L
     messages: row.messages === 1,
     showFollowing: row.show_following === 1,
     showFollowers: row.show_followers === 1,
+    postsPrivate: row.posts_private === 1,
     banned: row.banned_at !== null,
     claimsBarred: row.claims_barred_at !== null,
   };

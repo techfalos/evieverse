@@ -74,11 +74,6 @@ const Query = z.object({
    */
   addRelated: z.stringbool().optional(),
   aiGenerated: AiGenerated,
-  /**
-   * false: only posts no moderator of their hashtag has decided on yet, which is that hashtag's moderation
-   * queue. true: only posts one has approved. Omitted: both.
-   */
-  moderated: z.stringbool().optional(),
   cursor: z.string().optional(),
   /** rss: the page is an RSS 2.0 document, each record an item. Omitted or json: JSON. The records are one list in both, in the same order. */
   format: z.enum(FEED_FORMATS).default('json'),
@@ -131,8 +126,7 @@ export function feedRoutes(app: FastifyInstance, { config, feedReader, authorRea
    * come.
    *
    * Each record names the hashtag it is listed under (`listedUnder`), and says whether a moderator
-   * of that hashtag has approved it there (`moderated`), and `moderated=false` leaves only those
-   * none has: the hashtag's moderation queue, which is read like any feed, from the index alone.
+   * of that hashtag has approved it there (`moderated`). The feed can't be filtered by it.
    *
    * With `addRelated`, the feed is planned over the hashtags asked for and then the ones related to
    * them, as if all had been asked for: the related ones are read from Redis, where the compactor
@@ -189,7 +183,6 @@ export function feedRoutes(app: FastifyInstance, { config, feedReader, authorRea
         cursor.algorithm !== q.algorithm ||
         (cursor.related !== undefined) !== addRelated ||
         cursor.aiGenerated !== q.aiGenerated ||
-        cursor.moderated !== q.moderated ||
         cursor.tags.join(',') !== tagList.join(','))
     ) {
       throw badRequest(msg('feed.cursor_mismatch'));
@@ -222,7 +215,6 @@ export function feedRoutes(app: FastifyInstance, { config, feedReader, authorRea
     const plan = planFeed(candidates(perTag), {
       algorithm: q.algorithm,
       aiGenerated: q.aiGenerated,
-      moderated: q.moderated,
       hours: q.hours,
       anchor,
       limit,
@@ -251,7 +243,6 @@ export function feedRoutes(app: FastifyInstance, { config, feedReader, authorRea
           related,
           algorithm: q.algorithm,
           aiGenerated: q.aiGenerated,
-          moderated: q.moderated,
           after: plan.after,
           seed,
           freshAfter: plan.freshAfter,

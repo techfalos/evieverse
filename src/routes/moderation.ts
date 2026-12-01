@@ -640,13 +640,12 @@ export function moderationRoutes(app: FastifyInstance, deps: RouteDeps) {
     return { tag, userId, wasMuted };
   });
 
-  // A hashtag's moderation queue: every post under the hashtag that none of its moderators has decided on.
-  // It is read from the feed (GET /feed?tags=<tag>&moderated=false); these two routes are the decisions.
+  // A hashtag's moderators decide on the posts under it with these two routes: approve, or remove the hashtag.
 
   // Each is written down on the post, which GET /content/:contentId gives with it (`moderation`): what was done, as what, and for a removal why.
   // The hashtag's log is the same rows, of all its posts.
 
-  /** Approves content under a hashtag (see approveTag), which takes it out of the hashtag's queue. Its moderators, server moderators and admins. */
+  /** Approves content under a hashtag (see approveTag), which flags it as moderated under the hashtag. Its moderators, server moderators and admins. */
   app.put('/content/:contentId/tags/:tag', async (req, reply) => {
     const { contentId, tag } = ContentTagParams.parse(req.params);
     const moderator = await asModerator(req, tag, Credentials.parse(req.body ?? {}));

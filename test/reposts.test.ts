@@ -435,7 +435,7 @@ for (const target of TARGETS) {
       expect(ids(await following(dave!))).toEqual([contentId]);
 
       // The hashtag is its moderators' to approve, or to take off the post, as any hashtag of it is. Not the publisher's.
-      expect((await feed('tags=local&moderated=false')).records).toHaveLength(1);
+      expect((await feedOf('local'))[0]).toMatchObject({ moderated: false });
       ok(await req(root, 'PUT', `/content/${contentId}/tags/local`), 201);
       await ctx.compact();
       expect((await feedOf('local'))[0]).toMatchObject({ moderated: true, repost: expect.anything() });

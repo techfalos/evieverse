@@ -53,6 +53,7 @@ for (const target of TARGETS) {
         moderates: [],
         showFollowing: false,
         showFollowers: false,
+        postsPrivate: false,
       });
 
     });
@@ -80,7 +81,7 @@ for (const target of TARGETS) {
 
       // The name they have is no change, which is what a client sends that sends back what registering gave it: alone, it is nothing to update.
       const same = await patch({ username: 'bob' });
-      expect([same.statusCode, same.json().error]).toEqual([400, 'nothing to update: provide language, messages, showFollowing, showFollowers, bio or links']);
+      expect([same.statusCode, same.json().error]).toEqual([400, 'nothing to update: provide language, messages, showFollowing, showFollowers, postsPrivate, bio or links']);
       expect((await patch({ username: ' bob ', showFollowing: true })).json()).toMatchObject({ username: 'bob', showFollowing: true });
       // All that registering gave them, sent back with a change, as a client that keeps it sends it.
       expect((await ctx.app.inject({ method: 'PATCH', url: `/users/${bob.userId}`, payload: { ...bob, showFollowers: true } })).json()).toMatchObject({ username: 'bob', showFollowers: true });
@@ -96,7 +97,7 @@ for (const target of TARGETS) {
       expect((await ctx.app.inject({ method: 'POST', url: '/register', payload: { username: 'bob' } })).statusCode).toBe(409);
 
       // What is theirs to change answers with the name they have.
-      expect((await patch({ messages: false })).json()).toEqual({ userId: bob.userId, username: 'bob', language: 'en', messages: false, showFollowing: true, showFollowers: true, bio: null, links: [], avatarUrl: null, splashUrl: null });
+      expect((await patch({ messages: false })).json()).toEqual({ userId: bob.userId, username: 'bob', language: 'en', messages: false, showFollowing: true, showFollowers: true, postsPrivate: false, bio: null, links: [], avatarUrl: null, splashUrl: null });
     });
 
     it('lets a user post as soon as they register, and only them change their profile', async () => {
@@ -108,7 +109,7 @@ for (const target of TARGETS) {
       // Whatever they send: someone else is told the profile isn't theirs before they are told what of it can't be changed.
       expect((await patch({ ...other, username: 'robert' })).statusCode).toBe(403);
       const nothing = await patch({ userId: bob.userId, apiKey: bob.apiKey });
-      expect([nothing.statusCode, nothing.json().error]).toEqual([400, 'nothing to update: provide language, messages, showFollowing, showFollowers, bio or links']);
+      expect([nothing.statusCode, nothing.json().error]).toEqual([400, 'nothing to update: provide language, messages, showFollowing, showFollowers, postsPrivate, bio or links']);
       expect((await ctx.app.inject({ method: 'GET', url: '/whoami', headers: as(bob) })).json()).toMatchObject({ username: 'bob', messages: true });
     });
 
@@ -911,7 +912,7 @@ for (const target of TARGETS) {
       const first = await feed('tags=news&algorithm=chronological');
       expect(first.nextCursor).toBeTruthy();
       const other = await ctx.app.inject({ method: 'GET', url: `/feed?tags=news&cursor=${first.nextCursor}` });
-      expect([other.statusCode, other.json().error]).toEqual([400, 'cursor does not match the requested tags/hours/algorithm/addRelated/aiGenerated/moderated']);
+      expect([other.statusCode, other.json().error]).toEqual([400, 'cursor does not match the requested tags/hours/algorithm/addRelated/aiGenerated']);
       for (const algorithm of ['balanced', 'random', '']) {
         expect((await ctx.app.inject({ method: 'GET', url: `/feed?tags=news&algorithm=${algorithm}` })).statusCode).toBe(400);
       }

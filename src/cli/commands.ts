@@ -852,27 +852,11 @@ export const COMMANDS: Command[] = [
     request: ({ positionals: [tag, userId] }) => ({ method: 'DELETE', path: path`/tags/${tag!}/muted/${userId!}` }),
     text: (d) => (d.wasMuted ? `${d.userId} is no longer muted on #${d.tag}.` : `${d.userId} wasn't muted on #${d.tag}.`),
   }),
-  endpoint<{ nextCursor: string | null; records: PostRecord[] }>({
-    name: 'tag queue',
-    positionals: ['tag'],
-    options: PAGE_OPTIONS,
-    flags: PAGE_FLAGS,
-    role: 'moderator',
-    summary: "Lists a hashtag's moderation queue: the posts under it that no moderator has approved, or removed it from, yet.",
-    // The queue is the hashtag's feed, without the posts a moderator approved. A feed is of its window alone,
-    // so the queue asks for the widest one (90 days): everything under the hashtag, not the last day's posts.
-    request: (args) => ({
-      method: 'GET',
-      path: `/feed${pageQuery(args, new URLSearchParams({ tags: args.positionals[0]!, moderated: 'false', hours: '2160' }))}`,
-    }),
-    text: (d, { positionals: [tag] }) =>
-      (d.records.length ? table(d.records.map((p) => [p.contentId, p.publisher.username, p.createdAt, snippet(p)])) : `Nothing under #${tag!.replace(/^#/, '')} waits for a moderator.`) + more(d.nextCursor),
-  }),
   endpoint<{ contentId: string; tag: string; alreadyApproved: boolean }>({
     name: 'tag approve',
     positionals: ['contentId', 'tag'],
     role: 'moderator',
-    summary: "Approves content under a hashtag, which takes it out of the hashtag's moderation queue until it is updated.",
+    summary: 'Approves content under a hashtag, until it is updated.',
     request: ({ positionals: [contentId, tag] }) => ({ method: 'PUT', path: path`/content/${contentId!}/tags/${tag!}` }),
     text: (d) => (d.alreadyApproved ? `${d.contentId} was already approved under #${d.tag}.` : `Approved ${d.contentId} under #${d.tag}.`),
   }),

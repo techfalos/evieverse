@@ -588,23 +588,6 @@ describe('planFeed AI filter', () => {
     }
   });
 
-  it('returns only the records matching moderated, which is a moderation queue when false, alone or with aiGenerated', () => {
-    // Every other record is approved, under each of its hashtags.
-    const all = items().map((i, n) => ({ ...i, moderated: n % 2 === 0 }));
-    const unfiltered = ids(plan(all, ['news'], { hours }));
-    for (const moderated of [true, false]) {
-      const wanted = new Set(all.filter((i) => i.moderated === moderated).map((i) => i.contentId));
-      expect(wanted.size).toBeGreaterThan(0);
-      expect(ids(plan(all, ['news'], { hours, moderated }))).toEqual(unfiltered.filter((id) => wanted.has(id)));
-      const both = new Set(all.filter((i) => i.moderated === moderated && i.aiGenerated).map((i) => i.contentId));
-      expect(ids(plan(all, ['news'], { hours, moderated, aiGenerated: true }))).toEqual(unfiltered.filter((id) => both.has(id)));
-
-      // Page by page, over the filtered lists.
-      const seen = session(() => all, tags, { hours, limit: 15, moderated }).rest().flatMap(ids);
-      expect(new Set(seen).size).toBe(seen.length);
-      expect(seen.sort()).toEqual([...wanted].sort());
-    }
-  });
 });
 
 describe('planFeed over indexes that change between pages', () => {

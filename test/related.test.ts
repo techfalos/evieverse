@@ -191,7 +191,7 @@ for (const target of TARGETS) {
       expect(seen).not.toEqual(expect.arrayContaining(cats));
 
       // A cursor carries on the feed it was given for: one with related hashtags, or one without.
-      const mismatch = 'cursor does not match the requested tags/hours/algorithm/addRelated/aiGenerated/moderated';
+      const mismatch = 'cursor does not match the requested tags/hours/algorithm/addRelated/aiGenerated';
       const without = await ctx.app.inject({ method: 'GET', url: `/feed?tags=dogs&algorithm=chronological&cursor=${first.nextCursor}` });
       expect([without.statusCode, without.json().error]).toEqual([400, mismatch]);
       const plain = await feed('tags=pets&algorithm=chronological');

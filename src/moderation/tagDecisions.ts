@@ -13,9 +13,8 @@ import type { Moderator, Removal, TagAction, TagLogEntry } from './tagDecisions.
 
 /**
  * What a hashtag's moderators decide about the content under it. Every post is published under its
- * hashtags unmoderated, which is what puts it in each hashtag's moderation queue: the hashtag's feed
- * with `moderated=false`. A moderator takes it out of the queue by approving it or by removing the
- * hashtag from it.
+ * hashtags unmoderated. A moderator approves it, which flags it as moderated, or removes the
+ * hashtag from it. There is no queue of the posts that wait: the feed can't be filtered by it.
  *
  * A decision is recorded in `tag_moderation`, and that is all a request does: the compactor's next
  * run finds the row and applies it (see Compactor), which is when feeds show it. It flags the

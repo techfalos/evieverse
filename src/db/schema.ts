@@ -45,6 +45,8 @@ export interface UsersTable {
   show_following: Generated<number>;
   /** The same for the list of who follows them. */
   show_followers: Generated<number>;
+  /** 1 for a user whose list of posts (GET /users/:userId/posts) only they can read, else 0. Their posts are still read by id. */
+  posts_private: Generated<number>;
   /**
    * When a server moderator or an admin banned the user (PUT /banned/:userId), or null. A banned user is refused
    * whatever writes a post, a comment or a message. Never set on an admin or a server moderator.
