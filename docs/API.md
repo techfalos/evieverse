@@ -98,6 +98,7 @@ Every Evieverse instance serves the same HTTP API.
 | [`POST /tags/:tag/rules`](#a-hashtags-rules) | The hashtag's moderators, server moderators, and admins | Adds a rule to the hashtag's. |
 | [`PATCH /tags/:tag/rules/:ruleId`](#a-hashtags-rules) | The hashtag's moderators, server moderators, and admins | Changes one of the hashtag's rules, or its place among the others. |
 | [`DELETE /tags/:tag/rules/:ruleId`](#a-hashtags-rules) | The hashtag's moderators, server moderators, and admins | Removes one of the hashtag's rules. |
+| [`GET /tags/moderation`](#several-hashtags-at-once) | Anyone | The moderators, the rules and the blocked words of several hashtags, in one request. The blocked words are given only for the hashtags the caller moderates. |
 | [`POST /tags/:tag/claim`](#claiming-a-hashtag) | Any user, where publishers choose their posts' hashtags | Claims a hashtag that has no moderator: the user moderates it from then on. |
 | [The moderation endpoints](#moderation-endpoints) | Mostly admins and moderators | Roles, bans, who is barred from claiming hashtags, blocked words, mutes, a hashtag's moderators, the two kinds of moderation queue, a hashtag's log, and the report queue. |
 | [`/moderation/quarantine` and the endpoints under it](#the-quarantine) | Admins | The files that matched the server's list of hashes of known child sexual abuse material, where the server keeps them: listing them, reading one, recording the report made of it, and deleting one that was never reported. |
@@ -1809,6 +1810,7 @@ The other reads that anyone can make without a key are limited by address as fee
 | [`GET /content/:contentId/attestation`](#attestations) | 60 | `REPOSTS_ATTESTATION_RATE_LIMIT_PER_MINUTE` |
 | [`GET /search`](#search) | 60 | `SEARCH_RATE_LIMIT_PER_MINUTE` |
 | [`GET /tags/:tag/log`](#a-hashtags-log) | 120 | `TAG_LOG_RATE_LIMIT_PER_MINUTE` |
+| [`GET /tags/moderation`](#several-hashtags-at-once) | 60 | `TAG_MODERATION_RATE_LIMIT_PER_MINUTE` |
 
 One past its limit gets `429`, with when to try again in a `Retry-After` header, and every response has the `x-ratelimit-limit`, `x-ratelimit-remaining` and `x-ratelimit-reset` headers. An IPv6 address is counted with the rest of its /64. A request with a key is counted the same: it's the address that's counted, not the user. `0` turns a limit off.
 
@@ -2700,6 +2702,43 @@ The server has a list of blocked words, which its admins keep, and so has each h
 - Limits: a pattern has at most 100 characters, slashes included, and can't match empty text, which would match every post. A list holds at most 100 patterns among its entries.
 - Time: a list's patterns get 100 ms to check a post. If they take longer, the post is treated as containing one of the list's blocked words, and the server's log names the pattern that ran out of time. Patterns that repeat a repetition, such as `(a+)+`, are the ones that do: write them another way. A long list can use the time up on a very long post with no pattern at fault: each pattern takes about a millisecond to read a text of 40,000 characters, which is the longest a post has, so a list near the 100 patterns it may hold reaches the 100 ms there, and that post counts as a match. On a post of ordinary length, 100 patterns take under a millisecond together.
 
+### Several hashtags at once
+
+`GET /tags/moderation` gives, for each of the hashtags it's asked about, what three requests give of one: its [moderators](#a-hashtags-moderators), its [rules](#a-hashtags-rules) and its [blocked words](#blocked-words). It's for a client that shows several hashtags at a time, which would otherwise make three requests for each of them.
+
+```bash
+curl "localhost:3000/tags/moderation?tags=cars,news" -H "Authorization: Bearer $KEY" -H "X-User-Id: $USER_ID"
+```
+
+```json
+{
+  "tags": [
+    { "tag": "cars",
+      "moderators": [{ "userId": "...", "username": "alice", "since": "2026-11-18T08:55:00.000Z" }],
+      "rules": [
+        { "ruleId": "9a4e7c10-…", "position": 1, "text": "Cars only: no trucks.", "createdAt": "2026-11-18T09:00:00.000Z", "updatedAt": "2026-11-18T09:00:00.000Z" }
+      ],
+      "blockedWords": ["for sale", "lemon"] },
+    { "tag": "news", "moderators": [], "rules": [], "blockedWords": null }
+  ]
+}
+```
+
+| field | notes |
+| --- | --- |
+| `tag` | The hashtag, as the server keeps it: `#Cars` is `cars`. |
+| `moderators` | As [`GET /tags/:tag/moderators`](#a-hashtags-moderators) gives them: `{ userId, username, since }`, in the order they became one. |
+| `rules` | As [`GET /tags/:tag/rules`](#a-hashtags-rules) gives them, in their order. |
+| `blockedWords` | The hashtag's list, as `GET /tags/:tag/blocked-words` gives it, for a caller who moderates the hashtag: one of its moderators, a server moderator or an admin. `null` for everyone else. |
+
+- `tags` names the hashtags as [`/feed`](#get-feed) takes its own: separated by commas, as repeated `tags` parameters (`?tags=cars&tags=news`), or both. Each is with or without a `#` (sent as `%23`), in any case. A hashtag named twice is answered once.
+- There's one entry for each hashtag, in the order the request named them. A hashtag that has no moderators, no rules and no blocked words has an entry like the others, with empty lists, whether or not any post uses it: there's no `404`.
+- One request takes at most 100 hashtags, each counted once. A client with more asks again for the rest. More than 100 gets `400`, and so does a request that names none, or names something that isn't a hashtag: nothing is answered for the others it named.
+- Moderators and rules are for anyone, so the request needs no key. Blocked words are for those who moderate the hashtag. They send their credentials in the headers (`Authorization: Bearer <apiKey>` and `X-User-Id`) and get the list for each hashtag they moderate, which is every hashtag for a server moderator or an admin. `blockedWords` is `[]` for a hashtag they moderate that has none, and `null` for one they don't moderate. Nothing is refused for the hashtags that aren't theirs.
+- Credentials are checked when they're sent. A request that names no user is read as anyone's, and gets `null` for every hashtag's blocked words. One that names a user with a key that isn't theirs gets `401`.
+- Asking isn't moderating: it doesn't count towards [what keeps a hashtag's moderator one](#a-hashtags-moderators).
+- One address can make 60 of these requests a minute (`TAG_MODERATION_RATE_LIMIT_PER_MINUTE`), whichever hashtags they ask about and with a key or without, then gets `429` ([above](#limits-on-reads-that-need-no-key)).
+
 ### The quarantine
 
 On a server that runs the `pdq` [trust plugin](TRUST_PLUGINS.md#images-of-known-child-sexual-abuse-material) and has a quarantine (`QUARANTINE_SCHEME`, which is off unless the operator sets it), the file that matched the server's list of hashes of known child sexual abuse material is kept: an image as the server read it, which is without its metadata, and a video as it was sent. It's kept so that the operator can send it with a report to the authorities, and preserve it afterwards for as long as the law asks ([TRUST_PLUGINS.md](TRUST_PLUGINS.md#the-quarantine)). The admins' [notice](#an-image-that-matches-the-servers-list) of the match names the item, as `quarantineId`.
@@ -2787,6 +2826,7 @@ They authenticate as the other write endpoints do. `:tag` is a hashtag as `/feed
 | `POST /tags/:tag/claim` | Any user, in `user` tagging mode | [Claims the hashtag](#claiming-a-hashtag), which the user moderates from then on: `201` with `{ tag, userId, username, since, alreadyModerator: false }`, or `200` with `alreadyModerator: true`. |
 | `GET /tags/:tag/rules` | Anyone | The hashtag's [rules](#a-hashtags-rules): `{ tag, rules }`. |
 | `POST /tags/:tag/rules`, `PATCH`, `DELETE /tags/:tag/rules/:ruleId` | The hashtag's moderators, server moderators, and admins | Adds, changes or removes one of the hashtag's rules. |
+| `GET /tags/moderation` | Anyone | [Several hashtags at once](#several-hashtags-at-once), named in `?tags=cars,news`, at most 100: `{ tags: [{ tag, moderators, rules, blockedWords }] }`, each as the hashtag's own endpoints give it. `blockedWords` is `null` for a hashtag the caller doesn't moderate. |
 | `GET /tags/:tag/muted` | The hashtag's moderators, server moderators, and admins | Users muted on the hashtag, most recently muted first: `{ tag, muted: [{ userId, username, mutedAt }], nextCursor }`. Takes `limit` (100 by default, at most 1,000) and `cursor`. |
 | `PUT /tags/:tag/muted/:userId` | The hashtag's moderators, server moderators, and admins | Mutes a user on the hashtag: `201` with `{ tag, userId, mutedAt, alreadyMuted: false }`, or `200` with `alreadyMuted: true`. |
 | `DELETE /tags/:tag/muted/:userId` | The hashtag's moderators, server moderators, and admins | `{ tag, userId, wasMuted }` |

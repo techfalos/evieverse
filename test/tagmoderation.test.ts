@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { setAdmin } from '../src/moderation/policy.js';
 import { MAX_REASON_CHARS } from '../src/moderation/tagDecisions.js';
+import { MAX_MODERATION_TAGS } from '../src/routes/moderation.js';
 import { MAX_RULE_CHARS, MAX_RULES } from '../src/routes/rules.js';
 import { as, BASE_ENV, createTestContext, readAudit, requests, TARGETS, type TestContext, type User } from './helpers.js';
 
@@ -1010,6 +1011,128 @@ for (const target of TARGETS) {
         expect(await listed('news', root)).toEqual([held, kept]);
         for (let i = 0; i < 3; i++) await ctx.compact();
         expect(await listed('news', root)).toEqual([held, kept]);
+      });
+    });
+
+    describe('the moderation of several hashtags at once', () => {
+      type Moderation = { tag: string; moderators: { userId: string; username: string; since: string }[]; rules: Omit<Rule, 'tag'>[]; blockedWords: string[] | null };
+      const moderationOf = async (u: User | null, query: string) => (ok(await req(u, 'GET', `/tags/moderation?${query}`)) as { tags: Moderation[] }).tags;
+      /** What a hashtag's own three routes give of it, the last to one who moderates it, put together as GET /tags/moderation gives it. */
+      const oneByOne = async (moderator: User, tag: string): Promise<Moderation> => ({
+        tag,
+        moderators: ok(await req(null, 'GET', `/tags/${tag}/moderators`)).moderators,
+        rules: ok(await req(null, 'GET', `/tags/${tag}/rules`)).rules,
+        blockedWords: ok(await req(moderator, 'GET', `/tags/${tag}/blocked-words`)).words,
+      });
+      /** Three hashtags: #cars, which alice claimed and brought bob into, with two rules and two blocked words; #news, which bob moderates, with one of each; and #boats, which has nothing. */
+      const hashtags = async () => {
+        const users = await setup();
+        const { root, alice, bob } = users;
+        const claimed = now();
+        ok(await claim(alice, 'cars'), 201);
+        ctx.clock.now += 1000;
+        const appointed = now();
+        ok(await req(alice, 'PUT', `/tags/cars/moderators/${bob.userId}`), 201);
+        ok(await req(root, 'PUT', `/tags/news/moderators/${bob.userId}`), 201);
+        ok(await req(alice, 'POST', '/tags/cars/rules', { text: 'Cars only.' }), 201);
+        ok(await req(bob, 'POST', '/tags/cars/rules', { text: 'Read these first.', position: 1 }), 201);
+        ok(await req(bob, 'POST', '/tags/news/rules', { text: 'Link to your source.' }), 201);
+        ok(await req(alice, 'POST', '/tags/cars/blocked-words', { words: ['Lemon', 'for sale'] }));
+        ok(await req(bob, 'POST', '/tags/news/blocked-words', { words: ['rumour'] }));
+        return { ...users, claimed, appointed };
+      };
+
+      it("gives each hashtag's moderators, rules and blocked words in one answer, as its own routes give them, in the order the hashtags were named", async () => {
+        const { root, alice, bob, claimed, appointed } = await hashtags();
+        const [cars, news, boats] = await moderationOf(root, 'tags=cars,news,boats');
+        expect(cars).toMatchObject({
+          tag: 'cars',
+          moderators: [
+            { userId: alice.userId, username: 'alice', since: claimed },
+            { userId: bob.userId, username: 'bob', since: appointed },
+          ],
+          rules: [
+            { position: 1, text: 'Read these first.' },
+            { position: 2, text: 'Cars only.' },
+          ],
+          blockedWords: ['for sale', 'lemon'],
+        });
+        expect(news).toMatchObject({ tag: 'news', moderators: [{ userId: bob.userId, username: 'bob', since: appointed }], rules: [{ position: 1, text: 'Link to your source.' }], blockedWords: ['rumour'] });
+        // A hashtag nobody moderates, with no rules and no post, is there like the others, with nothing in it.
+        expect(boats).toEqual({ tag: 'boats', moderators: [], rules: [], blockedWords: [] });
+        // Each is what the hashtag's own routes say of it, to the last field.
+        for (const of of [cars, news, boats]) expect(of).toEqual(await oneByOne(root, of!.tag));
+
+        // One hashtag is a list of one, and the order is the request's.
+        expect(await moderationOf(root, 'tags=news')).toEqual([news]);
+        expect(await moderationOf(root, 'tags=boats,news,cars')).toEqual([boats, news, cars]);
+      });
+
+      it("gives a hashtag's blocked words only to those who moderate it, and its moderators and rules to anyone", async () => {
+        const { root, mod, alice, bob, carol } = await hashtags();
+        const asked = 'tags=cars,news,boats';
+        const all = await moderationOf(root, asked);
+        expect(all.map((of) => of.blockedWords)).toEqual([['for sale', 'lemon'], ['rumour'], []]);
+        const words = async (u: User | null) => (await moderationOf(u, asked)).map((of) => of.blockedWords);
+
+        // A server moderator moderates every hashtag, as an admin does.
+        expect(await moderationOf(mod, asked)).toEqual(all);
+        // A hashtag's moderators: the hashtags that are theirs, and not the others.
+        expect(await words(alice)).toEqual([['for sale', 'lemon'], null, null]);
+        expect(await words(bob)).toEqual([['for sale', 'lemon'], ['rumour'], null]);
+        // Anyone else, with a key or without: none of them, as on GET /tags/:tag/blocked-words, which refuses them.
+        expect(await words(carol)).toEqual([null, null, null]);
+        expect(await words(null)).toEqual([null, null, null]);
+        expect((await req(carol, 'GET', '/tags/cars/blocked-words')).statusCode).toBe(403);
+        // The rest is the same for all of them.
+        const withoutWords = all.map((of) => ({ ...of, blockedWords: null }));
+        for (const u of [alice, bob, carol, null]) expect((await moderationOf(u, asked)).map((of) => ({ ...of, blockedWords: null }))).toEqual(withoutWords);
+
+        // Credentials that aren't a user's are refused, and not answered as if there were none.
+        expect((await req({ ...carol, apiKey: alice.apiKey }, 'GET', `/tags/moderation?${asked}`)).statusCode).toBe(401);
+
+        // One who moderates a hashtag no more reads its blocked words no more.
+        ok(await req(root, 'DELETE', `/tags/cars/moderators/${bob.userId}`));
+        expect(await words(bob)).toEqual([null, ['rumour'], null]);
+      });
+
+      it('takes the hashtags separated by commas, as repeated params, or both, each as a path names one, and each once', async () => {
+        const { root } = await hashtags();
+        const tags = async (query: string) => (await moderationOf(root, query)).map((of) => of.tag);
+        expect(await tags('tags=cars&tags=news')).toEqual(['cars', 'news']);
+        expect(await tags('tags=cars,news&tags=boats')).toEqual(['cars', 'news', 'boats']);
+        // With or without its "#", in any case, with spaces around it.
+        expect(await tags('tags=%23Cars,%20NEWS%20')).toEqual(['cars', 'news']);
+        // A hashtag named twice is answered once, where it was first named.
+        expect(await tags('tags=news,cars,%23News&tags=cars')).toEqual(['news', 'cars']);
+        expect(await tags('tags=news,,cars,')).toEqual(['news', 'cars']);
+
+        // One hashtag at least, and nothing that isn't one: the request is refused whole.
+        for (const query of ['', 'tags=', 'tags=,', 'tag=news', 'tags=not-a-tag', 'tags=news,not-a-tag', `tags=${'x'.repeat(65)}`, 'tags=*']) {
+          expect((await req(root, 'GET', `/tags/moderation?${query}`)).statusCode, query).toBe(400);
+        }
+      });
+
+      it(`answers about ${MAX_MODERATION_TAGS} hashtags at most`, async () => {
+        const { root, alice } = await hashtags();
+        const names = Array.from({ length: MAX_MODERATION_TAGS + 1 }, (_, n) => `tag${n}`);
+        const most = ['cars', ...names.slice(0, MAX_MODERATION_TAGS - 1)];
+        const answered = await moderationOf(alice, `tags=${most.join(',')}`);
+        expect(answered.map((of) => of.tag)).toEqual(most);
+        expect(answered[0]).toEqual(await oneByOne(root, 'cars'));
+        expect(answered.slice(1).every((of) => of.moderators.length === 0 && of.rules.length === 0 && of.blockedWords === null)).toBe(true);
+        expect(await refused(req(alice, 'GET', `/tags/moderation?tags=${names.join(',')}`))).toEqual([400, `at most ${MAX_MODERATION_TAGS} hashtags are allowed, got ${MAX_MODERATION_TAGS + 1}`]);
+        // It is the hashtags that are counted, not how many times they were named.
+        expect(await moderationOf(alice, `tags=${[...most, ...most].join(',')}`)).toEqual(answered);
+      });
+
+      it("isn't moderating: reading leaves when a moderator last did something as it was", async () => {
+        const { alice } = await hashtags();
+        const actedAt = async () => Number((await ctx.db.selectFrom('tag_moderators').select('acted_at').where('tag', '=', 'cars').where('user_id', '=', alice.userId).executeTakeFirstOrThrow()).acted_at);
+        const before = await actedAt();
+        ctx.clock.now += DAY;
+        await moderationOf(alice, 'tags=cars,news');
+        expect(await actedAt()).toBe(before);
       });
     });
   });

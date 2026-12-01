@@ -217,7 +217,7 @@ export async function createTestContext(
     audit?: boolean;
     publicBaseUrl?: string;
     challenge?: Partial<Config['challenge']>;
-    /** How posts are tagged, and the settings of claims. Requests to a hashtag's log from one address have no limit, unless `logRateLimitPerMinute` sets one. */
+    /** How posts are tagged, and the settings of claims. Requests to a hashtag's log from one address have no limit, unless `logRateLimitPerMinute` sets one, and nor have those to GET /tags/moderation, unless `moderationRateLimitPerMinute` does. */
     tagging?: Partial<Config['tagging']>;
     /** The types of post the server takes: all of them, but for the ones turned off here. */
     postTypes?: Partial<Config['postTypes']>;
@@ -329,7 +329,7 @@ export async function createTestContext(
     splashRateLimitPerMinute: opts.splashRateLimitPerMinute ?? 0,
     search: { rateLimitPerMinute: 0, ...opts.search },
     challenge: { powBits: 8, minSolveMs: 0, ...opts.challenge },
-    tagging: { logRateLimitPerMinute: 0, ...opts.tagging },
+    tagging: { logRateLimitPerMinute: 0, moderationRateLimitPerMinute: 0, ...opts.tagging },
     ...(opts.postTypes && { postTypes: opts.postTypes }),
     reposts: { attestationRateLimitPerMinute: 0, ...opts.reposts },
     ...(opts.dislikes !== undefined && { dislikes: opts.dislikes }),

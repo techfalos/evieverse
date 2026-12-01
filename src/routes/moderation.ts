@@ -19,12 +19,13 @@ import { msg } from '../language.js';
 import { notifyMentions } from '../mentions.js';
 import { recordAction } from '../moderation/activity.js';
 import { claimTag } from '../moderation/claims.js';
-import { moderates, moderatesServer, moderatorRole } from '../moderation/policy.js';
+import { moderatedAmong, moderates, moderatesServer, moderatorRole } from '../moderation/policy.js';
 import { kindColumn, queueItems } from '../moderation/queues.js';
 import { approveTag, MAX_REASON_CHARS, removeTag, tagLog, tagLogItem } from '../moderation/tagDecisions.js';
 import { isPattern, MAX_LIST_PATTERNS, MAX_LIST_WORDS, MAX_PHRASE_WORDS, MAX_WORD_CHARS, normalizeWord, SERVER_LIST } from '../moderation/words.js';
 import { effectiveComment, insertPending, pendingComment, writePending, type PendingReader } from '../pending.js';
 import { iso } from '../time.js';
+import { rulesOfTags } from './rules.js';
 
 /** The hashtag a path names, for the routes under /tags/:tag: its blocked words, its moderators, a claim to it, and the users muted on it. */
 const TagParams = z.object({ tag: Hashtag });
@@ -56,6 +57,31 @@ const WordsBody = Credentials.extend({ words: z.array(z.string().max(1000)).min(
 const RemoveTagBody = Credentials.extend({ mute: Flag.default(false), reason: z.string().trim().min(1).max(MAX_REASON_CHARS).optional() });
 /** A page of the moderation queue: smaller than other lists', as each post's meta file, or each comment, is read for it. */
 const QueueQuery = ListQuery.extend({ limit: z.coerce.number().int().min(1).max(100).default(50) });
+/**
+ * The most hashtags GET /tags/moderation answers about in one request. Each can come with 100
+ * rules and, for a caller who moderates it, a list of blocked words, so there is an end to them:
+ * a client with more hashtags than this asks again for the rest.
+ */
+export const MAX_MODERATION_TAGS = 100;
+/**
+ * The hashtags GET /tags/moderation is asked about (`tags`), as /feed takes its own: separated by
+ * commas ("news,mumbai"), as repeated ?tags= params, or both. Each is read as a path's hashtag
+ * is, so "#News" is "news", and one named twice is one. One at least; how many at most is for the
+ * route to say, once it knows how many there are.
+ */
+const TagsQuery = z.object({
+  tags: z
+    .union([z.string(), z.array(z.string())])
+    .transform((given) =>
+      [given]
+        .flat()
+        .flatMap((t) => t.split(','))
+        .map((t) => t.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(Hashtag).min(1))
+    .transform((tags) => [...new Set(tags)]),
+});
 
 /** Rows per insert of blocked words, well within every dialect's limit on parameters. */
 const INSERT_BATCH = 200;
@@ -534,6 +560,55 @@ export function moderationRoutes(app: FastifyInstance, deps: RouteDeps) {
       .orderBy('tag_moderators.user_id')
       .execute();
     return { tag, moderators: moderators.map((r) => ({ userId: r.id, username: r.username, since: iso(r.created_at) })) };
+  });
+
+  /**
+   * What the server keeps of how each of several hashtags is moderated, in one request: who
+   * moderates it (as GET /tags/:tag/moderators gives them), its rules (as GET /tags/:tag/rules),
+   * and its blocked words (as GET /tags/:tag/blocked-words). `?tags=news,cars` names the
+   * hashtags (see TagsQuery), MAX_MODERATION_TAGS of them at most, and `tags` answers one entry
+   * for each, in the order they were named: a hashtag nobody moderates, with no rules, has an
+   * entry like any other, with nothing in it.
+   *
+   * Moderators and rules are for anyone: the request needs no key. Blocked words are for whoever
+   * moderates the hashtag, as on its own route, so `blockedWords` is the list for the hashtags
+   * the caller moderates (all of them, for a server moderator or an admin) and null for the
+   * others, and for a request without credentials. `401` for credentials that aren't a user's.
+   *
+   * Each of the three is one query for all the hashtags, however many there are, and which of
+   * them a caller moderates is one more for a caller who is neither a server moderator nor an
+   * admin: nothing is read hashtag by hashtag. It reads only, and asking is not moderating (see
+   * recordAction).
+   *
+   * One address gets `tagging.moderationRateLimitPerMinute` requests a minute, whichever hashtags
+   * they ask about and with a key or without, and is refused past that (429) before anything is
+   * read for it (see app.ts): it needs no key, and one request reads the database for up to
+   * MAX_MODERATION_TAGS hashtags.
+   */
+  app.get('/tags/moderation', { config: perMinute(config.tagging.moderationRateLimitPerMinute) }, async (req) => {
+    const { tags } = TagsQuery.parse(req.query);
+    if (tags.length > MAX_MODERATION_TAGS) throw badRequest(msg('tags.too_many', { max: MAX_MODERATION_TAGS, got: tags.length }));
+    const user = await authenticateIfNamed(db, req, Credentials.parse(req.body ?? {}));
+    const theirs = [...(await moderatedAmong(db, user, tags))];
+    const [moderatorRows, rules, wordRows] = await Promise.all([
+      db
+        .selectFrom('tag_moderators')
+        .innerJoin('users', 'users.id', 'tag_moderators.user_id')
+        .select(['tag_moderators.tag', 'users.id', 'users.username', 'tag_moderators.created_at'])
+        .where('tag_moderators.tag', 'in', tags)
+        .orderBy('tag_moderators.created_at')
+        .orderBy('tag_moderators.user_id')
+        .execute(),
+      rulesOfTags(db, tags),
+      theirs.length ? db.selectFrom('blocked_words').select(['tag', 'word']).where('tag', 'in', theirs).execute() : [],
+    ]);
+    const moderators = new Map(tags.map((tag) => [tag, [] as { userId: string; username: string; since: string }[]]));
+    for (const r of moderatorRows) moderators.get(r.tag)?.push({ userId: r.id, username: r.username, since: iso(r.created_at) });
+    const words = new Map(theirs.map((tag) => [tag, [] as string[]]));
+    for (const r of wordRows) words.get(r.tag)?.push(r.word);
+    return {
+      tags: tags.map((tag) => ({ tag, moderators: moderators.get(tag) ?? [], rules: rules.get(tag) ?? [], blockedWords: words.get(tag)?.sort() ?? null })),
+    };
   });
 
   /**

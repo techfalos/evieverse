@@ -113,6 +113,30 @@ const tagRules = (tag: string): RuleList => ({
   remove: async (db, ruleId) => Number((await db.deleteFrom('tag_rules').where('id', '=', ruleId).where('tag', '=', tag).executeTakeFirst()).numDeletedRows) > 0,
 });
 
+/**
+ * The rules of each of the hashtags `tags`, by hashtag, as GET /tags/:tag/rules gives one
+ * hashtag's: in their order, each with its place among its own hashtag's. One query for all of
+ * them, and no entry for a hashtag that has none. `tags` names one hashtag at least.
+ */
+export async function rulesOfTags(db: Db, tags: string[]): Promise<Map<string, ReturnType<typeof record>[]>> {
+  const rows = await db
+    .selectFrom('tag_rules')
+    .select(['tag', ...COLUMNS])
+    .where('tag', 'in', tags)
+    // The order tagRules reads one hashtag's in, which is each hashtag's own here too.
+    .orderBy('sort_order')
+    .orderBy('created_at')
+    .orderBy('id')
+    .execute();
+  const rules = new Map<string, ReturnType<typeof record>[]>();
+  for (const row of rows) {
+    const of = rules.get(row.tag) ?? [];
+    rules.set(row.tag, of);
+    of.push(record(row, of.length));
+  }
+  return rules;
+}
+
 /** Numbers the rules 1, 2, 3 ... in the order given, writing only the rows whose number changes. */
 async function arrange(list: RuleList, trx: Db, rules: Pick<RuleRow, 'id' | 'sort_order'>[]): Promise<void> {
   for (const [index, rule] of rules.entries()) {

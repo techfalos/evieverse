@@ -94,6 +94,7 @@ const ENV_MAP: Record<string, string> = {
   TAG_CLAIMS_PER_DAY: 'tagging.claimsPerDay',
   TAG_MODERATOR_INACTIVE_DAYS: 'tagging.moderatorInactiveDays',
   TAG_LOG_RATE_LIMIT_PER_MINUTE: 'tagging.logRateLimitPerMinute',
+  TAG_MODERATION_RATE_LIMIT_PER_MINUTE: 'tagging.moderationRateLimitPerMinute',
   POST_TYPE_TEXT: 'postTypes.text',
   POST_TYPE_IMAGE: 'postTypes.image',
   POST_TYPE_VIDEO: 'postTypes.video',
@@ -402,7 +403,7 @@ const ConfigSchema = z.object({
    * address that registrations, feeds and the reads that need no key are limited by
    * (`registerRateLimitPerHour`, `feed.rateLimitPerMinute`, `feed.followingRateLimitPerMinute`,
    * `contentRateLimitPerMinute`, `profilePostsRateLimitPerMinute`, `avatarRateLimitPerMinute`, `splashRateLimitPerMinute`, `comments.listRateLimitPerMinute`,
-   * `reposts.attestationRateLimitPerMinute`, `tagging.logRateLimitPerMinute`) and that the audit log
+   * `reposts.attestationRateLimitPerMinute`, `tagging.logRateLimitPerMinute`, `tagging.moderationRateLimitPerMinute`) and that the audit log
    * and the request log record: how many of them there are, true for any, or their addresses and
    * CIDR ranges (separated by commas or spaces). Empty: none, so the address is the connection's
    * own. A count is only safe where the server can't be reached except through those proxies:
@@ -506,6 +507,14 @@ const ConfigSchema = z.object({
        * Counted as feeds are (`feed.rateLimitPerMinute`), whichever hashtags' logs they ask for.
        */
       logRateLimitPerMinute: z.coerce.number().int().min(0).default(120),
+      /**
+       * Requests to GET /tags/moderation from one address in a minute, past which they are
+       * refused (0: no limit). It needs no key, and one request reads the moderators, the rules
+       * and the blocked words of up to 100 hashtags from the database, so it gets fewer than a
+       * hashtag's log. Counted as feeds are (`feed.rateLimitPerMinute`), whichever hashtags
+       * they ask about.
+       */
+      moderationRateLimitPerMinute: z.coerce.number().int().min(0).default(60),
     })
     .refine((t) => t.mode !== 'server' || t.serverTags.length > 0, {
       path: ['serverTags'],

@@ -510,7 +510,7 @@ for (const target of TARGETS) {
         contentRateLimitPerMinute: 3,
         comments: { listRateLimitPerMinute: 2 },
         reposts: { attestationRateLimitPerMinute: 1 },
-        tagging: { logRateLimitPerMinute: 2 },
+        tagging: { logRateLimitPerMinute: 2, moderationRateLimitPerMinute: 2 },
       });
       const alice = await ctx.register('alice');
       const stored = await ctx.app.inject({ method: 'POST', url: '/store', payload: { ...alice, type: 'text', text: 'Talk to me #news', tags: ['news'], comments: true } });
@@ -535,6 +535,12 @@ for (const target of TARGETS) {
       expect(await statuses('/tags/news/log', 2)).toEqual([[200, 200], '2', undefined]);
       const third = await ctx.app.inject({ method: 'GET', url: '/tags/sports/log' });
       expect([third.statusCode, third.headers['x-ratelimit-limit'], third.json().error]).toEqual([429, '2', LIMITED]);
+      // The moderation of several hashtags is counted apart from their logs, and the same way: by the address, whichever
+      // hashtags it is asked about, with a key or without, and a request that is refused for what it asks is counted like any.
+      expect(await statuses('/tags/moderation?tags=news,sports', 1)).toEqual([[200], '2', undefined]);
+      expect(await statuses('/tags/moderation?tags=not-a-tag', 1)).toEqual([[400], '2', 'Invalid request']);
+      const past = await ctx.app.inject({ method: 'GET', url: '/tags/moderation?tags=cars' });
+      expect([past.statusCode, past.headers['x-ratelimit-limit'], past.json().error]).toEqual([429, '2', LIMITED]);
       // The hashtag feed has its own limit, which is off here, and what isn't one of these has none.
       for (const url of ['/feed?tags=news', `/content/${contentId}/raw`, '/tags', `/users/${alice.userId}`]) {
         const res = await ctx.app.inject({ method: 'GET', url });
@@ -543,7 +549,7 @@ for (const target of TARGETS) {
       }
       // Each count lasts a minute from its first request, by Redis's clock, and then begins again.
       const counts = await ctx.lapse('limit:GET *');
-      expect(Object.keys(counts)).toHaveLength(6);
+      expect(Object.keys(counts)).toHaveLength(7);
       for (const left of Object.values(counts)) {
         expect(left).toBeGreaterThan(MINUTE - 20_000);
         expect(left).toBeLessThanOrEqual(MINUTE);
@@ -552,12 +558,12 @@ for (const target of TARGETS) {
 
       // The settings are the server's own unless it is given others.
       const config = loadConfig({}, BASE_ENV);
-      expect([config.feed.followingRateLimitPerMinute, config.contentRateLimitPerMinute, config.comments.listRateLimitPerMinute, config.reposts.attestationRateLimitPerMinute, config.tagging.logRateLimitPerMinute]).toEqual([60, 300, 120, 60, 120]);
+      expect([config.feed.followingRateLimitPerMinute, config.contentRateLimitPerMinute, config.comments.listRateLimitPerMinute, config.reposts.attestationRateLimitPerMinute, config.tagging.logRateLimitPerMinute, config.tagging.moderationRateLimitPerMinute]).toEqual([60, 300, 120, 60, 120, 60]);
       const set = loadConfig(
         {},
-        { ...BASE_ENV, FEED_FOLLOWING_RATE_LIMIT_PER_MINUTE: '5', CONTENT_RATE_LIMIT_PER_MINUTE: '0', COMMENTS_LIST_RATE_LIMIT_PER_MINUTE: '7', REPOSTS_ATTESTATION_RATE_LIMIT_PER_MINUTE: '9', TAG_LOG_RATE_LIMIT_PER_MINUTE: '11' },
+        { ...BASE_ENV, FEED_FOLLOWING_RATE_LIMIT_PER_MINUTE: '5', CONTENT_RATE_LIMIT_PER_MINUTE: '0', COMMENTS_LIST_RATE_LIMIT_PER_MINUTE: '7', REPOSTS_ATTESTATION_RATE_LIMIT_PER_MINUTE: '9', TAG_LOG_RATE_LIMIT_PER_MINUTE: '11', TAG_MODERATION_RATE_LIMIT_PER_MINUTE: '13' },
       );
-      expect([set.feed.followingRateLimitPerMinute, set.contentRateLimitPerMinute, set.comments.listRateLimitPerMinute, set.reposts.attestationRateLimitPerMinute, set.tagging.logRateLimitPerMinute]).toEqual([5, 0, 7, 9, 11]);
+      expect([set.feed.followingRateLimitPerMinute, set.contentRateLimitPerMinute, set.comments.listRateLimitPerMinute, set.reposts.attestationRateLimitPerMinute, set.tagging.logRateLimitPerMinute, set.tagging.moderationRateLimitPerMinute]).toEqual([5, 0, 7, 9, 11, 13]);
     });
 
     it('warns once of a forwarded address it was not told to trust, and of proxies it was not told to count', async () => {
