@@ -3,7 +3,7 @@ import { brotliCompress, brotliDecompressSync, constants } from 'node:zlib';
 import type { Operator } from 'opendal';
 import { altsOf, mediaUrl, originMediaUrl, readPreview, type StoredPreview } from '../posts.js';
 import { DAY, utcDay } from '../time.js';
-import { Lru, mapLimit } from '../util.js';
+import { deepFreeze, Lru, mapLimit } from '../util.js';
 import type { Mention } from '../mentions.types.js';
 import type { Origin } from './contentStore.types.js';
 import type { HotStore } from './hotStore.types.js';
@@ -18,6 +18,8 @@ const compress = promisify(brotliCompress);
  * deleted (remove).
  */
 const STORE_CONCURRENCY = 32;
+/** How many summaries a store keeps as it decoded them, where its options don't say (see SummaryStoreOptions.decodedCacheSize). */
+const DECODED_CACHE_SIZE = 20_000;
 
 /** The Redis key of a piece of content's summary: one key, under however many days the object store keeps it. */
 export const summaryKey = (r: { contentId: string }) => `sum:${r.contentId}`;
@@ -187,10 +189,15 @@ export function decodeSummary(contentId: string, text: string, publicBaseUrl: st
  * also under the day of each repost, where the entries the repost made find it, and where it
  * lasts as long as they do; and Redis holds it until the latest repost is `hotDays` old. It is
  * still one summary: every copy is written by the same write, with the same bytes.
+ *
+ * A summary that is read is unpacked and decoded once for as long as its bytes stay the same (see
+ * `read`): the readers of a busy feed are all given the same page of them.
  */
 export class SummaryStore {
   private readonly op: Operator;
   private readonly cache: Lru<{ blob: Buffer; at: number }>;
+  /** By content id: the last bytes read of a summary, and the summary they hold (see `read`). */
+  private readonly decoded: Lru<{ blob: Buffer; summary: Summary }>;
 
   constructor(
     private readonly hot: HotStore,
@@ -200,6 +207,7 @@ export class SummaryStore {
   ) {
     this.op = createOperator(cfg.scheme, cfg.options);
     this.cache = new Lru(opts.cacheSize);
+    this.decoded = new Lru(opts.decodedCacheSize ?? DECODED_CACHE_SIZE);
   }
 
   /** How much longer a post created, or reposted, at `createdAt` counts as hot; zero or less once that is `hotDays` ago. */
@@ -222,6 +230,28 @@ export class SummaryStore {
   decode(contentId: string, blob: Buffer): Summary {
     const summary = decodeSummary(contentId, brotliDecompressSync(blob).toString('utf8'), this.opts.publicBaseUrl);
     if (this.opts.titles === false) delete summary.title;
+    return summary;
+  }
+
+  /**
+   * The summary a blob that was just read holds (see `decode`), decoded once for as long as the
+   * content's bytes are the same: the one kept from the read before is given again only where
+   * that read's bytes were these, byte for byte. So what is given is always what these bytes
+   * say, an update shows with the first read that has its bytes, and nothing is kept for a time.
+   * All it saves is the unpacking and the decoding, which the thread that answers requests does.
+   *
+   * What is kept is given to every caller, so it is frozen: nothing can change it for the next.
+   * The bytes kept are a copy of their own, in memory of their own. What Redis returns is a view
+   * of the block the client read from the socket, other answers and all, and keeping the view
+   * would keep the block.
+   */
+  private read(contentId: string, blob: Buffer): Summary {
+    const kept = this.decoded.get(contentId);
+    if (kept?.blob.equals(blob)) return kept.summary;
+    const summary = deepFreeze(this.decode(contentId, blob));
+    const copy = Buffer.allocUnsafeSlow(blob.length);
+    blob.copy(copy);
+    this.decoded.set(contentId, { blob: copy, summary });
     return summary;
   }
 
@@ -270,7 +300,9 @@ export class SummaryStore {
   /**
    * The summaries, in order; null where neither tier has one (e.g. erased since it was planned).
    * Each is found by the time of the index entry it is read for (`createdAt`), which is the
-   * content's creation or a repost of it (see SummaryRef).
+   * content's creation or a repost of it (see SummaryRef). Its bytes are read every time, and
+   * decoded where they aren't the ones the read before had (see `read`): a summary it returns
+   * is shared with other callers, and can't be changed.
    */
   async getMany(refs: { contentId: string; createdAt: number }[]): Promise<(Summary | null)[]> {
     const blobs: (Buffer | null)[] = refs.map(() => null);
@@ -299,7 +331,7 @@ export class SummaryStore {
     return blobs.map((blob, i) => {
       if (!blob) return null;
       try {
-        return this.decode(refs[i]!.contentId, blob);
+        return this.read(refs[i]!.contentId, blob);
       } catch {
         return null;
       }

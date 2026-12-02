@@ -778,6 +778,73 @@ for (const target of TARGETS) {
       expect(await queue()).toEqual([]);
     });
 
+    it("reads only the days of a hashtag's index that a feed's window reaches, whole days though they are", async () => {
+      ctx = await createTestContext(target);
+      const alice = await ctx.register('alice');
+      const t0 = ctx.clock.now;
+      const at = async (hoursAgo: number, text: string) => {
+        ctx.clock.now = t0 - hoursAgo * HOUR;
+        return store(alice, text);
+      };
+      // It is noon: two days ago, yesterday morning and yesterday afternoon, and this morning.
+      const older = await at(49, 'two days ago #news');
+      const morning = await at(25, 'yesterday morning #news');
+      const afternoon = await at(23, 'yesterday afternoon #news');
+      const today = await at(1, 'this morning #news');
+      ctx.clock.now = t0;
+      await ctx.compact();
+      const { days } = await readManifest('news');
+      expect(days.map((d) => d.day)).toEqual([0, 1, 2].map((ago) => utcDay(t0) - ago));
+      const [todays, yesterdays, before] = days.map((d) => dayKey('news', d.gen)) as [string, string, string];
+
+      const mget = vi.spyOn(ctx.hot, 'mget');
+      /** The feed of #news over the past `hours`, newest first, and the day indexes that were read from Redis for it. */
+      const read = async (hours: number) => {
+        mget.mockClear();
+        const res = await getFeed(`tags=news&algorithm=chronological&hours=${hours}`);
+        const asked = mget.mock.calls.flatMap(([keys]) => keys).filter((key) => key.startsWith('day:'));
+        return res.statusCode === 200 ? { ids: allIds(res.json()), asked } : { failed: res.statusCode, asked };
+      };
+
+      // The index of two days ago is gone from Redis: no feed that ends before it asks for it.
+      const lost = (await ctx.hot.get(before))!;
+      await ctx.hot.del([before]);
+      // The past two hours are all in today's.
+      expect(await read(2)).toEqual({ ids: [today], asked: [todays] });
+      // The past day began yesterday: that day's index is read whole, and only its posts of the past 24 hours are the feed's.
+      expect(await read(24)).toEqual({ ids: [today, afternoon], asked: [yesterdays] });
+      // Both are kept by now, as every day index that was read is.
+      expect(await read(24)).toEqual({ ids: [today, afternoon], asked: [] });
+      // The past three days reach the one that is gone, which that feed can't do without.
+      expect(await read(72)).toEqual({ failed: 500, asked: [before] });
+      await ctx.hot.set(before, lost);
+      expect(await read(72)).toEqual({ ids: [today, afternoon, morning, older], asked: [before] });
+    });
+
+    it('reads the indexes an engaged feed matches by whole: a repost of today matches by where its post has been for days', async () => {
+      ctx = await createTestContext(target, { feed: { freshEvery: 0 } });
+      const [alice, bob, carol] = (await Promise.all(['alice', 'bob', 'carol'].map((name) => ctx.register(name)))) as [User, User, User];
+      const t0 = ctx.clock.now;
+      // Alice's post of ten days ago, which bob reposted under #news two hours ago, an hour before carol posted there.
+      ctx.clock.now = t0 - 10 * DAY;
+      const old = await store(alice, 'a cat, days ago #cats');
+      ctx.clock.now = t0 - 2 * HOUR;
+      expect((await ctx.app.inject({ method: 'POST', url: '/repost', payload: { ...bob, contentId: old, tags: 'news' } })).statusCode).toBe(201);
+      ctx.clock.now = t0 - HOUR;
+      const recent = await store(carol, 'from carol #news');
+      ctx.clock.now = t0;
+      await ctx.compact();
+
+      const engaged = async (engagement?: unknown) =>
+        allIds((await getFeed(`tags=news&algorithm=engaged${engagement ? `&engagement=${encodeURIComponent(JSON.stringify(engagement))}` : ''}`)).json());
+      // Told nothing, the feed of the past day is in the order of its likes: carol's post has her own, and the repost has none yet.
+      expect(await engaged()).toEqual([recent, old]);
+      // The repost matches a reader of alice's posts, and one of #cats: by her own index and by that hashtag's,
+      // where the post is ten days back, long before the feed's window. It leads the feed.
+      expect(await engaged({ likedByUser: { [alice.userId]: 1 } })).toEqual([old, recent]);
+      expect(await engaged({ likedByTag: { cats: 1 } })).toEqual([old, recent]);
+    });
+
     it('reads summaries of posts younger than the hot window from Redis and older ones from the object store', async () => {
       ctx = await createTestContext(target);
       const alice = await ctx.register('alice');

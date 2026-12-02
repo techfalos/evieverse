@@ -77,10 +77,15 @@ export async function buildApp(
     // The plugin's own words are English only. It sets Retry-After itself.
     errorResponseBuilder: (_req, { statusCode, ttl }) => new HttpError(statusCode, msg('error.rate_limited', { count: Math.max(1, Math.ceil(ttl / MINUTE)) })),
   });
-  // Responses of a kilobyte or more, and a feed whatever its size (it is streamed), go out compressed
-  // to a client that says it takes gzip or Brotli (Accept-Encoding), and as they are to one that
-  // doesn't. Gzip to a client that takes both, as a browser does: on a page of feed records Brotli at
-  // the quality a response can afford came out no smaller, and cost twice the CPU (docs/APP.md, section 12).
+  // Responses of a kilobyte or more go out compressed to a client that says it takes gzip or Brotli
+  // (Accept-Encoding), and as they are to one that doesn't. Gzip to a client that takes both, as a
+  // browser does: on a page of feed records Brotli at the quality a response can afford came out no
+  // smaller, and cost no less CPU (docs/APP.md, section 12).
+  //
+  // A feed is one of them, as its page is sent whole (see renderFeed): the plugin compresses it in
+  // one write, on Node's thread pool, or where it is small (under the plugin's `syncThreshold`,
+  // which it sets by the CPUs the process has) on the thread that answers the request. So a page
+  // under a kilobyte, an empty one or nearly, goes out as it is.
   //
   // After the audit log, whose hook reads the response as the route sent it, and before the routes,
   // as it only applies to routes added after it. A route that streams stored bytes opts out

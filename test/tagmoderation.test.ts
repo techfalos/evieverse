@@ -1135,6 +1135,100 @@ for (const target of TARGETS) {
         expect(await actedAt()).toBe(before);
       });
     });
+
+    describe('the hashtags that have a moderator', () => {
+      type Moderated = { tags: { tag: string; moderators: { userId: string; username: string; since: string }[] }[]; nextCursor: string | null };
+      const moderated = async (query = '', u: User | null = null) => ok(await req(u, 'GET', `/tags/moderated${query}`)) as Moderated;
+      const appoint = async (by: User, tag: string, u: User) => ok(await req(by, 'PUT', `/tags/${tag}/moderators/${u.userId}`), 201);
+
+      it('lists every hashtag that has one, in the order of their names, each with its moderators as its own route gives them, to anyone', async () => {
+        const { root, mod, alice, bob, carol } = await setup();
+        // A server where nobody was appointed to a hashtag has none, though its admin and its server moderator moderate every hashtag.
+        expect(await moderated()).toEqual({ tags: [], nextCursor: null });
+
+        const claimed = now();
+        ok(await claim(alice, 'news'), 201);
+        ctx.clock.now += 1000;
+        const appointed = now();
+        await appoint(alice, 'news', bob);
+        await appoint(root, 'cars', bob);
+        // A hashtag no post uses, which GET /tags doesn't list, and a server moderator who was appointed to one as well.
+        await appoint(root, 'boats', carol);
+        await appoint(root, 'boats', mod);
+        await post(alice, 'A post under a hashtag nobody moderates #trucks');
+
+        const listed = await moderated();
+        expect(listed).toEqual({
+          tags: [
+            {
+              tag: 'boats',
+              moderators: [
+                { userId: carol.userId, username: 'carol', since: appointed },
+                { userId: mod.userId, username: 'mod', since: appointed },
+              ].sort((a, b) => (a.userId < b.userId ? -1 : 1)),
+            },
+            { tag: 'cars', moderators: [{ userId: bob.userId, username: 'bob', since: appointed }] },
+            {
+              tag: 'news',
+              moderators: [
+                { userId: alice.userId, username: 'alice', since: claimed },
+                { userId: bob.userId, username: 'bob', since: appointed },
+              ],
+            },
+          ],
+          nextCursor: null,
+        });
+        // Each is what the hashtag's own route says of it.
+        for (const of of listed.tags) expect(of).toEqual(await moderatorsOf(of.tag));
+        // With a key or without, whoever asks.
+        for (const u of [root, mod, alice, carol]) expect(await moderated('', u)).toEqual(listed);
+        expect(ok(await req(null, 'GET', '/tags')).tags.map((t: { tag: string }) => t.tag)).toEqual(['trucks']);
+
+        // A hashtag is listed for as long as it has a moderator: not once its last one was removed, left, or closed their account.
+        ok(await req(root, 'DELETE', `/tags/cars/moderators/${bob.userId}`));
+        expect((await moderated()).tags.map((of) => of.tag)).toEqual(['boats', 'news']);
+        ok(await req(carol, 'DELETE', `/tags/boats/moderators/${carol.userId}`));
+        expect((await moderated()).tags).toMatchObject([{ tag: 'boats', moderators: [{ username: 'mod' }] }, { tag: 'news' }]);
+        ok(await req(mod, 'DELETE', `/users/${mod.userId}`));
+        expect((await moderated()).tags.map((of) => of.tag)).toEqual(['news']);
+      });
+
+      it('gives them a page at a time, each hashtag once, with all its moderators', async () => {
+        const { root, alice, bob } = await setup();
+        // Names that databases put in different orders: whichever it is, it is the one the pages are in.
+        const names = ['a_b', 'ab', 'a1', 'news', 'cars', 'boats', '_', '9'];
+        for (const tag of names) {
+          await appoint(root, tag, alice);
+          await appoint(root, tag, bob);
+        }
+        const all = await moderated();
+        expect(all.nextCursor).toBeNull();
+        expect(all.tags.map((of) => of.tag).sort()).toEqual([...names].sort());
+        expect(all.tags.every((of) => of.moderators.length === 2)).toBe(true);
+
+        const paged: Moderated['tags'] = [];
+        let cursor: string | null = null;
+        let pages = 0;
+        do {
+          const page: Moderated = await moderated(`?limit=3${cursor ? `&cursor=${cursor}` : ''}`);
+          expect(page.tags.length).toBeLessThanOrEqual(3);
+          paged.push(...page.tags);
+          cursor = page.nextCursor;
+          pages++;
+        } while (cursor);
+        expect(pages).toBe(3);
+        expect(paged).toEqual(all.tags);
+        // A page that ends where the list does says so.
+        expect(await moderated(`?limit=${names.length}`)).toEqual(all);
+        expect((await moderated(`?limit=${names.length - 1}`)).nextCursor).not.toBeNull();
+
+        // A cursor is one this list gave, and a page has a hashtag at least.
+        const foreign = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+        for (const query of ['?cursor=nonsense', `?cursor=${foreign([1, alice.userId])}`, `?cursor=${foreign(['Not-A-Tag'])}`, `?cursor=${foreign('news')}`, '?limit=0', '?limit=1001', '?limit=many']) {
+          expect((await req(null, 'GET', `/tags/moderated${query}`)).statusCode, query).toBe(400);
+        }
+      });
+    });
   });
 }
 

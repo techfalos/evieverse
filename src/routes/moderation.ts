@@ -11,7 +11,7 @@ import { setForDeletion } from '../deletion.js';
 import type { RouteDeps } from '../deps.types.js';
 import { badRequest, conflict, forbidden, notFound } from '../http/errors.js';
 import { say } from '../http/language.js';
-import { listPage, listQuery } from '../http/listCursor.js';
+import { decodeCursorJson, encodeCursorJson, invalidCursor, listPage, listQuery } from '../http/listCursor.js';
 import { perMinute } from '../http/rateLimitStore.js';
 import { Credentials, Flag, Hashtag, ListQuery } from '../http/schemas.js';
 import { excerpt, excerptOf, notify } from '../inbox.js';
@@ -24,6 +24,7 @@ import { kindColumn, queueItems } from '../moderation/queues.js';
 import { approveTag, MAX_REASON_CHARS, removeTag, tagLog, tagLogItem } from '../moderation/tagDecisions.js';
 import { isPattern, MAX_LIST_PATTERNS, MAX_LIST_WORDS, MAX_PHRASE_WORDS, MAX_WORD_CHARS, normalizeWord, SERVER_LIST } from '../moderation/words.js';
 import { effectiveComment, insertPending, pendingComment, writePending, type PendingReader } from '../pending.js';
+import { normalizeTag } from '../tags.js';
 import { iso } from '../time.js';
 import { rulesOfTags } from './rules.js';
 
@@ -90,6 +91,16 @@ const INSERT_BATCH = 200;
 const notQueued = () => notFound(msg('moderation.not_queued'));
 /** 403 for a caller who isn't an admin, where only an admin may ask. */
 const adminOnly = () => forbidden(msg('moderation.admin_only'));
+
+/**
+ * Where a page of GET /tags/moderated ended, as its cursor says: the last hashtag of the page.
+ * 400 for a cursor that isn't one of that list's.
+ */
+function decodeModeratedCursor(cursor: string): string {
+  const raw = decodeCursorJson(cursor);
+  if (Array.isArray(raw) && raw.length === 1 && typeof raw[0] === 'string' && normalizeTag(raw[0]) === raw[0]) return raw[0];
+  throw invalidCursor();
+}
 
 /**
  * Moderation: admins make and revoke admins, appoint server moderators and tag moderators, and keep
@@ -560,6 +571,59 @@ export function moderationRoutes(app: FastifyInstance, deps: RouteDeps) {
       .orderBy('tag_moderators.user_id')
       .execute();
     return { tag, moderators: moderators.map((r) => ({ userId: r.id, username: r.username, since: iso(r.created_at) })) };
+  });
+
+  /**
+   * The hashtags that have a moderator, a page at a time, in the order of their names: `tags`,
+   * each with who moderates it, as GET /tags/:tag/moderators gives them, and `nextCursor`, which
+   * asks for the page after this one, or null if there is none. Public, like that route: it needs
+   * no key, and reads none. `limit` is the most hashtags of one page (100 unless the request
+   * says, 1000 at most).
+   *
+   * A hashtag is here for as long as it has a row of `tag_moderators`: one a user was appointed
+   * to or claimed, whether or not any post uses it, which GET /tags doesn't list until one does.
+   * Admins and server moderators moderate every hashtag without a row, so they make no hashtag
+   * one of these, and are named under one only if they were appointed to it as well.
+   *
+   * A page is two queries, however many hashtags it has: the names of the page's hashtags, and
+   * the moderators of the hashtags from its first to its last. The answer is made of the second,
+   * so a hashtag whose last moderator left between the two isn't listed with none.
+   *
+   * One address gets `tagging.moderationRateLimitPerMinute` requests a minute, counted apart from
+   * those to GET /tags/moderation, and is refused past that (429) before anything is read for it
+   * (see app.ts): it needs no key, and a page of it reads the database.
+   */
+  app.get('/tags/moderated', { config: perMinute(config.tagging.moderationRateLimitPerMinute) }, async (req) => {
+    const q = ListQuery.parse(req.query);
+    const after = q.cursor === undefined ? undefined : decodeModeratedCursor(q.cursor);
+    let names = db
+      .selectFrom('tag_moderators')
+      .select('tag')
+      .distinct()
+      .orderBy('tag')
+      .limit(q.limit + 1);
+    if (after !== undefined) names = names.where('tag', '>', after);
+    const found = (await names.execute()).map((r) => r.tag);
+    const first = found[0];
+    const last = found[Math.min(found.length, q.limit) - 1];
+    if (first === undefined || last === undefined) return { tags: [], nextCursor: null };
+    const rows = await db
+      .selectFrom('tag_moderators')
+      .innerJoin('users', 'users.id', 'tag_moderators.user_id')
+      .select(['tag_moderators.tag', 'users.id', 'users.username', 'tag_moderators.created_at'])
+      .where('tag_moderators.tag', '>=', first)
+      .where('tag_moderators.tag', '<=', last)
+      .orderBy('tag_moderators.tag')
+      .orderBy('tag_moderators.created_at')
+      .orderBy('tag_moderators.user_id')
+      .execute();
+    const tags: { tag: string; moderators: { userId: string; username: string; since: string }[] }[] = [];
+    for (const r of rows) {
+      let of = tags.at(-1);
+      if (of?.tag !== r.tag) tags.push((of = { tag: r.tag, moderators: [] }));
+      of.moderators.push({ userId: r.id, username: r.username, since: iso(r.created_at) });
+    }
+    return { tags, nextCursor: found.length > q.limit ? encodeCursorJson([last]) : null };
   });
 
   /**

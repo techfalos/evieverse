@@ -20,6 +20,19 @@ export class Lru<V> {
   }
 }
 
+/**
+ * Freezes `value` and everything it holds, and returns it: for what is kept and given to more
+ * than one caller, so that none of them can change it for the others. A write to it throws. For
+ * plain objects and arrays, which is what a decoded record is made of.
+ */
+export function deepFreeze<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const held of Object.values(value)) deepFreeze(held);
+  }
+  return value;
+}
+
 /** Caches a load per key for `ttlMs`; a failed load is forgotten at once. */
 export class TtlCache<V> {
   private readonly map = new Map<string, { at: number; v: Promise<V> }>();

@@ -8,7 +8,7 @@ import type { HttpError } from './errors.js';
  * can tell apart: each costs a refusal, and the process keeps time for its other routes.
  *
  * A request holds its place from just before its handler until its response has been sent. Not
- * until the handler returns: a response that is streamed is still being made then. A client that
+ * until the handler returns: a response is still being compressed and written then. A client that
  * goes away early doesn't free the place before the handler is done either, as the work goes on
  * without it; from then on, the place is free once the response is closed or the connection is.
  * The connection is watched as well as the response because a response that waits its turn on a

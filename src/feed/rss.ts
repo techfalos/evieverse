@@ -140,9 +140,10 @@ function adItem(ad: FeedAd): string {
 }
 
 /**
- * Streams a page of a feed as an RSS 2.0 document: the channel, then an item for each of
+ * A page of a feed as an RSS 2.0 document, in its pieces: the channel, then an item for each of
  * `records`, in their order (see `pageRecords`). `ads` are the page's ads, where the server shows
- * ads in feeds: each is an item before the record its `position` names, counted from 1.
+ * ads in feeds: each is an item before the record its `position` names, counted from 1. GET /feed
+ * sends the pieces as one, as it sends the JSON (see `renderFeed`).
  *
  * A page that has one after it says where, as feeds that come in pages do (RFC 5005): a link
  * with `rel="next"`, beside the one to the page itself.

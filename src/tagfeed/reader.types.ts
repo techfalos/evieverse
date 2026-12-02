@@ -18,10 +18,25 @@ export interface Candidate {
   repost: boolean;
 }
 
-/** A tag's whole index, read: what `TagFeedReader.view` returns, and a hashtag feed plans its page over (`planFeed`). */
+/**
+ * A span of time, in UTC epoch ms, both ends included: what `TagFeedReader.view` is given to read
+ * only the day indexes that can hold an entry of it. A hashtag feed gives its window (`planFeed`).
+ */
+export interface Span {
+  from: number;
+  to: number;
+}
+
+/**
+ * A tag's index, read: all of it, or the days of it that a span of time reaches. What
+ * `TagFeedReader.view` returns, and a hashtag feed plans its page over (`planFeed`).
+ */
 export interface TagView {
   tag: string;
-  /** Every day index's entries in index order (newest day first). */
+  /**
+   * The entries of every day index that was read, in index order (newest day first). Of a view
+   * of a span, those are whole days, so some of them are from before the span or after it.
+   */
   candidates: Candidate[];
 }
 

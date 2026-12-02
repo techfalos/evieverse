@@ -9,6 +9,7 @@ import { atMostAtOnce } from '../src/http/concurrency.js';
 import { busy } from '../src/http/errors.js';
 import { msg } from '../src/language.js';
 import type { TagFeedReader } from '../src/tagfeed/reader.js';
+import type { Span } from '../src/tagfeed/reader.types.js';
 import { HOUR, MINUTE } from '../src/time.js';
 import { as, BASE_ENV, createTestContext, TARGETS, type TestContext } from './helpers.js';
 
@@ -29,14 +30,14 @@ function gated(reader: TagFeedReader) {
   const waiting: (() => void)[] = [];
   return {
     reader: Object.assign(Object.create(reader) as TagFeedReader, {
-      async view(tag: string) {
+      async view(tag: string, span?: Span) {
         if (shut && tag !== 'through') {
           await new Promise<void>((go) => {
             waiting.push(go);
             changed();
           });
         }
-        return reader.view(tag);
+        return reader.view(tag, span);
       },
     }),
     /** Returns once `count` feeds wait at the gate. */
@@ -541,6 +542,8 @@ for (const target of TARGETS) {
       expect(await statuses('/tags/moderation?tags=not-a-tag', 1)).toEqual([[400], '2', 'Invalid request']);
       const past = await ctx.app.inject({ method: 'GET', url: '/tags/moderation?tags=cars' });
       expect([past.statusCode, past.headers['x-ratelimit-limit'], past.json().error]).toEqual([429, '2', LIMITED]);
+      // The list of the hashtags that have a moderator gets as many, by the same setting, on a count of its own.
+      expect(await statuses('/tags/moderated', 3)).toEqual([[200, 200, 429], '2', LIMITED]);
       // The hashtag feed has its own limit, which is off here, and what isn't one of these has none.
       for (const url of ['/feed?tags=news', `/content/${contentId}/raw`, '/tags', `/users/${alice.userId}`]) {
         const res = await ctx.app.inject({ method: 'GET', url });
@@ -549,7 +552,7 @@ for (const target of TARGETS) {
       }
       // Each count lasts a minute from its first request, by Redis's clock, and then begins again.
       const counts = await ctx.lapse('limit:GET *');
-      expect(Object.keys(counts)).toHaveLength(7);
+      expect(Object.keys(counts)).toHaveLength(8);
       for (const left of Object.values(counts)) {
         expect(left).toBeGreaterThan(MINUTE - 20_000);
         expect(left).toBeLessThanOrEqual(MINUTE);

@@ -13,7 +13,7 @@ const refKey = (c: { contentId: string }) => c.contentId;
 /**
  * What a page's picked records are shown with: their summaries, by content id, and the credits of
  * their publishers (and of those who reposted them, in a following feed), by user id, and how
- * many comments each has, by content id. `loadBodies` makes it, and `renderFeed` and
+ * many comments each has, by content id. `loadBodies` makes it, and `pageRecords` and
  * `followingRecords` read it. Content whose summary wasn't found isn't in `summaries`, nor in
  * `commentCounts`.
  */
@@ -110,7 +110,7 @@ export function pageRecords(plan: FeedPlan, tags: string[], bodies: FeedBodies, 
 }
 
 /**
- * Streams the feed JSON: the page's records as one list, in the feed's order (see `pageRecords`),
+ * The feed JSON, whole: the page's records as one list, in the feed's order (see `pageRecords`),
  * each naming the hashtag it is listed under. A record with no summary to show it with (see
  * `shown`) is left out, and not counted. `tags` are the hashtags the plan was made over, and
  * `related` those of them the feed added to the ones it was asked for; undefined if it wasn't
@@ -120,8 +120,12 @@ export function pageRecords(plan: FeedPlan, tags: string[], bodies: FeedBodies, 
  * `ads` gives the page's ads (src/monetization.ts), for the number of records the page shows: an
  * ad goes before a record of the page, which is only known here. Undefined where the server shows
  * no ads in feeds, and the response then has no `ads`.
+ *
+ * It is one text and not a stream of its records: the records are all built by then (see
+ * `pageRecords`), so a stream held no less in memory, and each piece of one is a write of its
+ * own to whatever compresses the response.
  */
-export function* renderFeed(
+export function renderFeed(
   plan: FeedPlan,
   tags: string[],
   bodies: FeedBodies,
@@ -129,20 +133,17 @@ export function* renderFeed(
   nextCursor: string | null,
   related?: string[],
   ads?: (count: number) => FeedAd[],
-): Generator<Buffer> {
+): string {
   const records = pageRecords(plan, tags, bodies, dislikesOn);
-  yield Buffer.from(
-    `${JSON.stringify({
-      window: { from: iso(plan.window.from), to: iso(plan.window.to) },
-      count: records.length,
-      truncated: plan.truncated,
-      nextCursor,
-      ...(related && { related }),
-      ...(ads && { ads: ads(records.length) }),
-    }).slice(0, -1)},"records":[`,
-  );
-  for (const [i, record] of records.entries()) yield Buffer.from(`${i ? ',' : ''}${JSON.stringify(record)}`);
-  yield Buffer.from(']}');
+  return JSON.stringify({
+    window: { from: iso(plan.window.from), to: iso(plan.window.to) },
+    count: records.length,
+    truncated: plan.truncated,
+    nextCursor,
+    ...(related && { related }),
+    ...(ads && { ads: ads(records.length) }),
+    records,
+  });
 }
 
 /**

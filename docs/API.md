@@ -99,6 +99,7 @@ Every Evieverse instance serves the same HTTP API.
 | [`PATCH /tags/:tag/rules/:ruleId`](#a-hashtags-rules) | The hashtag's moderators, server moderators, and admins | Changes one of the hashtag's rules, or its place among the others. |
 | [`DELETE /tags/:tag/rules/:ruleId`](#a-hashtags-rules) | The hashtag's moderators, server moderators, and admins | Removes one of the hashtag's rules. |
 | [`GET /tags/moderation`](#several-hashtags-at-once) | Anyone | The moderators, the rules and the blocked words of several hashtags, in one request. The blocked words are given only for the hashtags the caller moderates. |
+| [`GET /tags/moderated`](#the-hashtags-that-have-a-moderator) | Anyone | The hashtags that have a moderator, each with its moderators, a page at a time. |
 | [`POST /tags/:tag/claim`](#claiming-a-hashtag) | Any user, where publishers choose their posts' hashtags | Claims a hashtag that has no moderator: the user moderates it from then on. |
 | [The moderation endpoints](#moderation-endpoints) | Mostly admins and moderators | Roles, bans, who is barred from claiming hashtags, blocked words, mutes, a hashtag's moderators, the two kinds of moderation queue, a hashtag's log, and the report queue. |
 | [`/moderation/quarantine` and the endpoints under it](#the-quarantine) | Admins | The files that matched the server's list of hashes of known child sexual abuse material, where the server keeps them: listing them, reading one, recording the report made of it, and deleting one that was never reported. |
@@ -1811,6 +1812,7 @@ The other reads that anyone can make without a key are limited by address as fee
 | [`GET /search`](#search) | 60 | `SEARCH_RATE_LIMIT_PER_MINUTE` |
 | [`GET /tags/:tag/log`](#a-hashtags-log) | 120 | `TAG_LOG_RATE_LIMIT_PER_MINUTE` |
 | [`GET /tags/moderation`](#several-hashtags-at-once) | 60 | `TAG_MODERATION_RATE_LIMIT_PER_MINUTE` |
+| [`GET /tags/moderated`](#the-hashtags-that-have-a-moderator) | 60 | `TAG_MODERATION_RATE_LIMIT_PER_MINUTE` |
 
 One past its limit gets `429`, with when to try again in a `Retry-After` header, and every response has the `x-ratelimit-limit`, `x-ratelimit-remaining` and `x-ratelimit-reset` headers. An IPv6 address is counted with the rest of its /64. A request with a key is counted the same: it's the address that's counted, not the user. `0` turns a limit off.
 
@@ -2739,6 +2741,42 @@ curl "localhost:3000/tags/moderation?tags=cars,news" -H "Authorization: Bearer $
 - Asking isn't moderating: it doesn't count towards [what keeps a hashtag's moderator one](#a-hashtags-moderators).
 - One address can make 60 of these requests a minute (`TAG_MODERATION_RATE_LIMIT_PER_MINUTE`), whichever hashtags they ask about and with a key or without, then gets `429` ([above](#limits-on-reads-that-need-no-key)).
 
+### The hashtags that have a moderator
+
+`GET /tags/moderated` lists every hashtag that has a moderator, each with its moderators, a page at a time, in the order of the hashtags' names. Anyone can read it, with a key or without. The other endpoints start from a hashtag the client already knows: this one is how it finds which hashtags are moderated at all.
+
+```bash
+curl "localhost:3000/tags/moderated?limit=50"
+```
+
+```json
+{
+  "tags": [
+    { "tag": "cars",
+      "moderators": [{ "userId": "...", "username": "alice", "since": "2026-11-18T08:55:00.000Z" }] },
+    { "tag": "news",
+      "moderators": [
+        { "userId": "...", "username": "bob", "since": "2026-11-02T14:10:00.000Z" },
+        { "userId": "...", "username": "carol", "since": "2026-11-20T07:30:00.000Z" }
+      ] }
+  ],
+  "nextCursor": null
+}
+```
+
+| field | notes |
+| --- | --- |
+| `tags[].tag` | The hashtag, normalised, without `#`. |
+| `tags[].moderators` | All of the hashtag's moderators, as [`GET /tags/:tag/moderators`](#a-hashtags-moderators) gives them: `{ userId, username, since }`, in the order they became one. Never empty. |
+| `nextCursor` | What the next request sends as `cursor`, for the page after this one. `null` on the last page. |
+
+- A hashtag is listed for as long as it has a moderator: a user who was [appointed to it](#a-hashtags-moderators) or who [claimed it](#claiming-a-hashtag). It's listed whether or not any post uses it, so one can be here and not in [`GET /tags`](#get-tags). It leaves the list when its last moderator is removed, gives it up, lapses or closes their account.
+- Server moderators and admins moderate every hashtag without being appointed to any, so they put no hashtag in the list. One of them who was appointed to a hashtag is listed among its moderators, like anyone else.
+- It takes `limit` (100 by default, at most 1,000), the most hashtags in the page, and `cursor`, the previous page's `nextCursor`. A `limit` out of that range gets `400`, and so does a `cursor` that isn't valid.
+- The cursor names the last hashtag the page returned, and the next page starts just after it. A hashtag is never on two pages, and one that had a moderator all along is never skipped. One that got its first moderator, or lost its last, between two requests is on the later page or not, according to where its name falls. A cursor doesn't expire.
+- A server with no hashtag that has a moderator answers `{ "tags": [], "nextCursor": null }`.
+- One address can ask for 60 pages a minute, with a key or without, then gets `429` ([above](#limits-on-reads-that-need-no-key)). The setting is the one [`GET /tags/moderation`](#several-hashtags-at-once) has, `TAG_MODERATION_RATE_LIMIT_PER_MINUTE`, and the two are counted apart: using one up leaves the other.
+
 ### The quarantine
 
 On a server that runs the `pdq` [trust plugin](TRUST_PLUGINS.md#images-of-known-child-sexual-abuse-material) and has a quarantine (`QUARANTINE_SCHEME`, which is off unless the operator sets it), the file that matched the server's list of hashes of known child sexual abuse material is kept: an image as the server read it, which is without its metadata, and a video as it was sent. It's kept so that the operator can send it with a report to the authorities, and preserve it afterwards for as long as the law asks ([TRUST_PLUGINS.md](TRUST_PLUGINS.md#the-quarantine)). The admins' [notice](#an-image-that-matches-the-servers-list) of the match names the item, as `quarantineId`.
@@ -2827,6 +2865,7 @@ They authenticate as the other write endpoints do. `:tag` is a hashtag as `/feed
 | `GET /tags/:tag/rules` | Anyone | The hashtag's [rules](#a-hashtags-rules): `{ tag, rules }`. |
 | `POST /tags/:tag/rules`, `PATCH`, `DELETE /tags/:tag/rules/:ruleId` | The hashtag's moderators, server moderators, and admins | Adds, changes or removes one of the hashtag's rules. |
 | `GET /tags/moderation` | Anyone | [Several hashtags at once](#several-hashtags-at-once), named in `?tags=cars,news`, at most 100: `{ tags: [{ tag, moderators, rules, blockedWords }] }`, each as the hashtag's own endpoints give it. `blockedWords` is `null` for a hashtag the caller doesn't moderate. |
+| `GET /tags/moderated` | Anyone | [The hashtags that have a moderator](#the-hashtags-that-have-a-moderator), in the order of their names: `{ tags: [{ tag, moderators: [{ userId, username, since }] }], nextCursor }`. Takes `limit` (100 by default, at most 1,000) and `cursor`. |
 | `GET /tags/:tag/muted` | The hashtag's moderators, server moderators, and admins | Users muted on the hashtag, most recently muted first: `{ tag, muted: [{ userId, username, mutedAt }], nextCursor }`. Takes `limit` (100 by default, at most 1,000) and `cursor`. |
 | `PUT /tags/:tag/muted/:userId` | The hashtag's moderators, server moderators, and admins | Mutes a user on the hashtag: `201` with `{ tag, userId, mutedAt, alreadyMuted: false }`, or `200` with `alreadyMuted: true`. |
 | `DELETE /tags/:tag/muted/:userId` | The hashtag's moderators, server moderators, and admins | `{ tag, userId, wasMuted }` |

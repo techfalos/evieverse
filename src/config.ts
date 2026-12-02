@@ -512,7 +512,8 @@ const ConfigSchema = z.object({
        * refused (0: no limit). It needs no key, and one request reads the moderators, the rules
        * and the blocked words of up to 100 hashtags from the database, so it gets fewer than a
        * hashtag's log. Counted as feeds are (`feed.rateLimitPerMinute`), whichever hashtags
-       * they ask about.
+       * they ask about. GET /tags/moderated, the list of the hashtags that have a moderator,
+       * gets as many, counted apart: it needs no key either, and a page of it reads the database.
        */
       moderationRateLimitPerMinute: z.coerce.number().int().min(0).default(60),
     })

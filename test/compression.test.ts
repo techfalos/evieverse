@@ -76,6 +76,33 @@ describe('response compression', () => {
     }
   });
 
+  it('sends a page of a feed whole, with its size, as JSON and as RSS, and one under a kilobyte as it is', async () => {
+    await setup();
+    for (const url of [FEED, `${FEED}&format=rss`]) {
+      // Not in pieces: the response says how long it is, and is that long.
+      const plain = await get(url);
+      expect(plain.statusCode, plain.body).toBe(200);
+      expect(plain.headers['transfer-encoding'], url).toBeUndefined();
+      expect(plain.headers['content-length'], url).toBe(String(plain.rawPayload.length));
+      expect(plain.rawPayload.length).toBeGreaterThan(1024);
+      // And the same bytes compressed, to a client that takes them so.
+      const compressed = await get(url, BROWSER);
+      expect(compressed.headers['content-encoding'], url).toBe('gzip');
+      expect(compressed.headers['content-type']).toBe(plain.headers['content-type']);
+      expect(gunzipSync(compressed.rawPayload).equals(plain.rawPayload), url).toBe(true);
+    }
+
+    // A page with nothing on it is a response like any other, and a short one.
+    for (const url of ['/feed?tags=quiet', '/feed?tags=quiet&format=rss']) {
+      const empty = await get(url, BROWSER);
+      expect(empty.statusCode, empty.body).toBe(200);
+      expect(empty.rawPayload.length).toBeLessThan(1024);
+      expect(empty.headers['content-encoding'], url).toBeUndefined();
+      expect(empty.headers['content-length'], url).toBe(String(empty.rawPayload.length));
+    }
+    expect((await get('/feed?tags=quiet', BROWSER)).json()).toMatchObject({ count: 0, truncated: false, nextCursor: null, records: [] });
+  });
+
   it('compresses a response that is not streamed too, and leaves one under a kilobyte as it is', async () => {
     const { ids } = await setup();
     const url = `/content/${ids[0]}`;

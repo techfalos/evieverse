@@ -1,9 +1,10 @@
 import type { HotStore } from '../storage/index.js';
+import { utcDay } from '../time.js';
 import { Lru, TtlCache } from '../util.js';
 import { dayKey, LAYOUT_VERSION, manifestKey, unpackDay } from './layout.js';
 import type { DayRef, Head, IndexEntry, Manifest } from './layout.types.js';
 import { readHead, readJson } from './read.js';
-import type { Candidate, OpenTag, TagView } from './reader.types.js';
+import type { Candidate, OpenTag, Span, TagView } from './reader.types.js';
 
 /**
  * Read side of the feed index. Uses only Redis: no database access. Everything it reads but the
@@ -72,10 +73,18 @@ export class TagFeedReader {
     );
   }
 
-  /** Every post of a tag in its index: the day indexes of the manifest its head names. */
-  async view(tag: string): Promise<TagView> {
+  /**
+   * Every post of a tag in its index: the day indexes of the manifest its head names. With a
+   * `span`, only the days it reaches, which are all that can hold an entry of it: an entry is in
+   * the index of the UTC day of its own time, whether that is its content's creation or a repost
+   * (the compactor's `rebuilt`). So a feed of the past 24 hours reads two days of a tag's index
+   * at most, however many the tag keeps, and one of them that is missing fails only a feed that
+   * reaches it. What is returned is those days whole: the caller keeps the entries of the span.
+   */
+  async view(tag: string, span?: Span): Promise<TagView> {
     const open = await this.open(tag);
-    return { tag, candidates: await this.loadDays(open, open.days) };
+    const days = span ? open.days.filter(({ day }) => day >= utcDay(span.from) && day <= utcDay(span.to)) : open.days;
+    return { tag, candidates: await this.loadDays(open, days) };
   }
 
   /** The tag's head and its manifest, without loading any day index. */

@@ -1,5 +1,4 @@
 import { randomInt } from 'node:crypto';
-import { Readable } from 'node:stream';
 import type { FastifyInstance, RouteShorthandOptions } from 'fastify';
 import { z } from 'zod';
 import { blockedAmong, readerOf } from '../blocks.js';
@@ -25,7 +24,7 @@ import type { FeedAd } from '../monetization.types.js';
 import { normalizeTag } from '../tags.js';
 import { authorIndex } from '../tagfeed/layout.js';
 import type { TagView } from '../tagfeed/reader.types.js';
-import { DAY } from '../time.js';
+import { DAY, HOUR } from '../time.js';
 import type { FeedDeps } from './feed.types.js';
 
 /** The most hashtags a feed reads: the ones asked for and, with addRelated, the ones related to them. */
@@ -206,9 +205,12 @@ export function feedRoutes(app: FastifyInstance, { config, feedReader, authorRea
 
     // Every page reads the indexes as they are now. The cursor says where in each tag's list the page before stopped.
     const candidates = (views: TagView[]) => views.map((v) => v.candidates);
+    // The feed's window, as planFeed has it: of each of its tags, only the days that reach into it are read.
+    const span = { from: anchor - q.hours * HOUR, to: anchor };
     const [perTag, engagedTags, engagedUsers] = await Promise.all([
-      Promise.all(feedTags.map((tag) => feedReader.view(tag))),
+      Promise.all(feedTags.map((tag) => feedReader.view(tag, span))),
       // And the indexes that say which posts match the engagement: those of its hashtags, and its users' own.
+      // Those are read whole: a post that a repost put in the window is in them at the time it was created, which may be long before it.
       Promise.all((weights?.tags ?? []).map(([tag]) => feedReader.view(tag))),
       Promise.all((weights?.users ?? []).map(([userId]) => authorReader.view(authorIndex(userId)))),
     ]);
@@ -263,20 +265,22 @@ export function feedRoutes(app: FastifyInstance, { config, feedReader, authorRea
       };
       const hashtags = feedTags.map((tag) => `#${tag}`).join(', ');
       reply.type('application/rss+xml; charset=utf-8');
+      // Whole, as the JSON is: what compresses it takes it in one write.
       return reply.send(
-        Readable.from(
-          renderRss(
+        Buffer.concat([
+          ...renderRss(
             { title: hashtags, description: say(req, msg('feed.rss_description', { tags: hashtags })), url: pageUrl(), next: nextCursor && pageUrl(nextCursor), language: req.language },
             records,
             adsFor?.(records.length) ?? [],
             config.publicBaseUrl,
           ),
-        ),
+        ]),
       );
     }
 
+    // The page as one text, which is sent as it is: it is JSON already.
     reply.type('application/json; charset=utf-8');
-    return reply.send(Readable.from(renderFeed(plan, feedTags, bodies, config.dislikes, nextCursor, related, adsFor)));
+    return reply.send(renderFeed(plan, feedTags, bodies, config.dislikes, nextCursor, related, adsFor));
   });
 }
 

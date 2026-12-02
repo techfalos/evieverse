@@ -77,6 +77,12 @@ export interface SummaryStoreOptions {
   cacheSize: number;
   /** ...for this long: how long a node may go on showing a post as it was before an update. */
   cacheSeconds: number;
+  /**
+   * Summaries kept in this process as they were decoded, each with the bytes it was decoded from:
+   * one is given again only for the same bytes, so this sets how much memory decoding saves
+   * work with, and never what is shown (see SummaryStore.getMany). 0: none. Unset: 20,000.
+   */
+  decodedCacheSize?: number;
   publicBaseUrl: string;
   /**
    * Whether a summary that is read says its post's title: false where the server's titles are

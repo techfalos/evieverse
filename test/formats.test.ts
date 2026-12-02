@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SummaryStore, type HotStore, type Summary } from '../src/storage/index.js';
 import { decodeSummary, encodeSummary, summaryKey } from '../src/storage/summaryStore.js';
 import { DAY_ENTRY_BYTES, dayEntryBytes, LAYOUT_VERSION, packDay, unpackDay } from '../src/tagfeed/layout.js';
@@ -254,12 +254,12 @@ describe('SummaryStore', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  /** A summary store on the clock `now`, which is what it reckons a post's age by: how long Redis then keeps a summary is Redis's own to count. */
-  const create = async (now: () => number) => {
+  /** A summary store on the clock `now`, which is what it reckons a post's age by: how long Redis then keeps a summary is Redis's own to count. `decodedCacheSize` is how many summaries it keeps as it decoded them, where a test says. */
+  const create = async (now: () => number, decodedCacheSize?: number) => {
     dir = await mkdtemp(join(tmpdir(), 'evieverse-summaries-'));
     redis = testHotStore();
     const { hot } = redis;
-    const store = new SummaryStore(hot, { scheme: 'fs', options: { root: dir } }, { hotDays: 8, quality: 11, cacheSize: 16, cacheSeconds: 60, publicBaseUrl: '' }, now);
+    const store = new SummaryStore(hot, { scheme: 'fs', options: { root: dir } }, { hotDays: 8, quality: 11, cacheSize: 16, cacheSeconds: 60, publicBaseUrl: '', decodedCacheSize }, now);
     return { hot, store };
   };
 
@@ -284,6 +284,67 @@ describe('SummaryStore', () => {
     const files = await readdir(join(dir, 'summaries'), { recursive: true, withFileTypes: true });
     expect(files.filter((f) => f.isFile()).map((f) => f.name).sort()).toEqual(posts.map((s) => `${s.contentId}.br`).sort());
   });
+
+  it('decodes a summary once for as long as its bytes are the same, and again as soon as they are others', async () => {
+    const { hot, store } = await create(() => NOW);
+    const decode = vi.spyOn(store, 'decode');
+    // One that Redis has, and one only the object store does.
+    const posts = [summary({ createdAt: NOW - DAY }), summary({ contentId: '00000000-0000-4000-8000-000000000002', createdAt: NOW - 9 * DAY })];
+    for (const s of posts) await store.put(s);
+    expect(await hot.exists(posts.map(summaryKey))).toEqual([true, false]);
+
+    const first = await store.getMany(posts);
+    expect(first).toEqual(posts);
+    expect(decode).toHaveBeenCalledTimes(2);
+    // The bytes are read again, and are the same: so are the summaries, with nothing decoded.
+    const mget = vi.spyOn(hot, 'mget');
+    const again = await store.getMany(posts);
+    expect(mget).toHaveBeenCalledWith([summaryKey(posts[0]!)]);
+    again.forEach((s, i) => expect(s).toBe(first[i]));
+    expect(decode).toHaveBeenCalledTimes(2);
+
+    // What is kept is every caller's, and none of them can change it.
+    const kept = first[0]!;
+    for (const part of [kept, kept.tags, kept.preview]) expect(Object.isFrozen(part)).toBe(true);
+    expect(() => kept.tags.push('sports')).toThrow(TypeError);
+    expect(() => ((kept.preview as { text: string }).text = 'Another text.')).toThrow(TypeError);
+    expect(await store.getMany(posts)).toEqual(posts);
+
+    // An update's bytes are others: it shows with the next read, in both tiers, and is kept from then on.
+    const updated = posts.map((s) => ({ ...s, updatedAt: NOW + 5, tags: ['news'], preview: { kind: 'text' as const, text: 'Roads reopen.' } }));
+    for (const s of updated) await store.put(s);
+    const after = await store.getMany(posts);
+    expect(after).toEqual(updated);
+    expect(decode).toHaveBeenCalledTimes(4);
+    (await store.getMany(posts)).forEach((s, i) => expect(s).toBe(after[i]));
+    expect(decode).toHaveBeenCalledTimes(4);
+
+    // Bytes that hold no summary are none, each time they are read, and the summary is back with its own.
+    await hot.set(summaryKey(posts[0]!), Buffer.from('not a summary'), 60_000);
+    for (let i = 0; i < 2; i++) expect(await store.getMany(posts)).toEqual([null, updated[1]]);
+    await store.put(updated[0]!);
+    expect(await store.getMany(posts)).toEqual(updated);
+    // One that is erased is gone, whatever was kept of it.
+    await store.erase(posts[0]!);
+    expect(await store.getMany(posts)).toEqual([null, updated[1]]);
+  });
+
+  // Two summaries, read as: the first twice, the second twice, the first again.
+  for (const [size, decoded, what] of [
+    [1, 3, 'one, where it has room for one: the first is let go for the second, and decoded again when it is read next'],
+    [2, 2, 'both, where it has room for both'],
+    [undefined, 2, 'both, where it is not told how many'],
+    [0, 5, 'none, where it has room for none: every read decodes'],
+  ] as const) {
+    it(`keeps the summaries it decoded: ${what}`, async () => {
+      const { store } = await create(() => NOW, size);
+      const decode = vi.spyOn(store, 'decode');
+      const posts = [1, 2].map((n) => summary({ contentId: `00000000-0000-4000-8000-00000000000${n}`, createdAt: NOW - DAY }));
+      for (const s of posts) await store.put(s);
+      for (const i of [0, 0, 1, 1, 0]) expect(await store.getMany([posts[i]!])).toEqual([posts[i]]);
+      expect(decode).toHaveBeenCalledTimes(decoded);
+    });
+  }
 
   it('restores a missing tier with ensure, and deletes whole days past retention', async () => {
     const { hot, store } = await create(() => NOW);

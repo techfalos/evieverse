@@ -217,7 +217,7 @@ export async function createTestContext(
     audit?: boolean;
     publicBaseUrl?: string;
     challenge?: Partial<Config['challenge']>;
-    /** How posts are tagged, and the settings of claims. Requests to a hashtag's log from one address have no limit, unless `logRateLimitPerMinute` sets one, and nor have those to GET /tags/moderation, unless `moderationRateLimitPerMinute` does. */
+    /** How posts are tagged, and the settings of claims. Requests to a hashtag's log from one address have no limit, unless `logRateLimitPerMinute` sets one, and nor have those to GET /tags/moderation and to GET /tags/moderated, unless `moderationRateLimitPerMinute` does. */
     tagging?: Partial<Config['tagging']>;
     /** The types of post the server takes: all of them, but for the ones turned off here. */
     postTypes?: Partial<Config['postTypes']>;
