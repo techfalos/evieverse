@@ -720,6 +720,19 @@ export interface ServerPrivacyTable {
 }
 
 /**
+ * One row ('server'), once an admin has set it: the address of the server's terms of service,
+ * which GET /rules gives (`termsOfService`) and its admins set (PUT /rules/terms). No row on a
+ * server whose admins have set none, or took it away.
+ */
+export interface ServerTermsTable {
+  id: string;
+  /** The address of the terms of service, an http or https URL. */
+  url: string;
+  /** When an admin last changed it. */
+  updated_at: number;
+}
+
+/**
  * A scheduled job, one row each (src/jobs/scheduler.ts): when it is next due, and which runner
  * has it. A runner takes a job that is due with one UPDATE of its row, which only one wins.
  */
@@ -870,6 +883,7 @@ export interface Database {
   search_terms: SearchTermsTable;
   server_counts: ServerCountsTable;
   server_privacy: ServerPrivacyTable;
+  server_terms: ServerTermsTable;
   scheduled_jobs: ScheduledJobsTable;
   payout_addresses: PayoutAddressesTable;
   incentive_periods: IncentivePeriodsTable;

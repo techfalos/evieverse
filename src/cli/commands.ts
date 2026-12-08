@@ -238,6 +238,12 @@ type Privacy = { kind: string; text?: string; url?: string } | null;
 const privacyLine = (privacy: Privacy): string =>
   privacy === null ? 'Privacy: not stated' : privacy.kind === 'policy' ? `Privacy policy: ${privacy.url}` : `Privacy: ${privacy.text ?? privacy.kind}`;
 
+/** The server's terms of service, beside its rules: their address, and when an admin set it. Null on a server whose admins have set none. */
+type Terms = { url: string; updatedAt: string } | null;
+
+/** The server's terms of service, on the line `rules list` shows: their address, or that it gives none. */
+const termsLine = (terms: Terms): string => (terms === null ? 'Terms of service: not stated' : `Terms of service: ${terms.url}`);
+
 /** The body of a request that adds or changes a rule: the text it was given, and the place, each only if named. */
 function ruleBody({ values }: Args, text?: string): { text?: string; position?: number } {
   const { position } = values;
@@ -715,11 +721,11 @@ export const COMMANDS: Command[] = [
     request: ({ positionals: [tag] }) => ({ method: 'GET', path: path`/tags/${tag!}/rules` }),
     text: (d) => (d.rules.length ? table(d.rules.map((r) => [String(r.position), r.ruleId, r.text.replace(/\s+/g, ' ').trim()])) : `#${d.tag} has no rules.`),
   }),
-  endpoint<{ modificationDisclosure: ModificationDisclosure; supportEmail: string; minimumAge: number | string; genAi: string; postTitles?: string; postTypes?: string[]; postCount?: number; privacy?: Privacy; rules: RuleRecord[] }>({
+  endpoint<{ modificationDisclosure: ModificationDisclosure; supportEmail: string; minimumAge: number | string; genAi: string; postTitles?: string; postTypes?: string[]; postCount?: number; privacy?: Privacy; termsOfService?: Terms; rules: RuleRecord[] }>({
     name: 'rules list',
     role: 'anyone',
     summary:
-      "Lists the server's rules, in their order, its minimum age, whether it allows content made with generative AI, whether its posts have titles, the types of post it takes, how many posts it has, what it says of privacy, the email address to write to for support, and its modification disclosure: whether it runs a release of Evieverse or a modified version, which release, and where its source code is.",
+      "Lists the server's rules, in their order, its minimum age, whether it allows content made with generative AI, whether its posts have titles, the types of post it takes, how many posts it has, what it says of privacy, the address of its terms of service, the email address to write to for support, and its modification disclosure: whether it runs a release of Evieverse or a modified version, which release, and where its source code is.",
     request: () => ({ method: 'GET', path: '/rules' }),
     text: (d) =>
       [
@@ -739,6 +745,8 @@ export const COMMANDS: Command[] = [
         ...(d.postCount === undefined ? [] : [`Posts: ${d.postCount}`, '']),
         // The statement in the server's words, the address of its privacy policy, or that its admins have chosen neither. A server from before it said anything of privacy leaves the line out too.
         ...(d.privacy === undefined ? [] : [privacyLine(d.privacy), '']),
+        // The address of its terms of service, or that its admins have set none. A server from before it gave them leaves the line out too.
+        ...(d.termsOfService === undefined ? [] : [termsLine(d.termsOfService), '']),
         `Support: ${d.supportEmail}`,
         '',
         [
@@ -1063,6 +1071,21 @@ export const COMMANDS: Command[] = [
       return { method: 'PUT', path: '/rules/privacy', body: typeof policy === 'string' ? { kind: 'policy', url: policy } : { kind: 'not_shared' } };
     },
     text: (d) => (d?.kind === 'policy' ? `The server's privacy policy is now ${d.url}` : `The server now says of privacy: ${d?.text}`),
+  }),
+  endpoint<Terms>({
+    name: 'rules terms',
+    options: { url: { type: 'string' }, none: { type: 'boolean' } },
+    flags: '(--url <url> | --none)',
+    role: 'admin',
+    summary: "Sets the address of the server's terms of service, which rules list shows: with --url, that address, and with --none, none at all.",
+    request: ({ values }) => {
+      const { url } = values;
+      if ((typeof url === 'string') === (values.none === true)) {
+        throw new CliError("say one of the two: --url <url> for the address of the server's terms of service, or --none to take it away", 2);
+      }
+      return { method: 'PUT', path: '/rules/terms', body: { url: typeof url === 'string' ? url : null } };
+    },
+    text: (d) => (d === null ? 'The server gives no terms of service now.' : `The server's terms of service are now ${d.url}`),
   }),
   endpoint<{ tag: string; userId: string; wasModerator: boolean }>({
     name: 'moderators remove',

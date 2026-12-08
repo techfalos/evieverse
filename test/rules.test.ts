@@ -28,6 +28,7 @@ const ALL_TYPES = ['image', 'video', 'audio', 'text', 'link'];
 /** The statement a server makes of privacy, once an admin has it make it. */
 const NOT_SHARED = 'Data stored in this instance will not be copied externally, exported, or sold';
 const POLICY = 'https://our-evieverse.example/privacy';
+const TERMS = 'https://our-evieverse.example/terms';
 
 type Rule = { ruleId: string; position: number; text: string; createdAt: string; updatedAt: string };
 type Rules = {
@@ -41,10 +42,13 @@ type Rules = {
   incentives: { network: string; currency: string; pool: string; top: number; payout: string; intervalDays: number } | null;
   postCount: number;
   privacy: Privacy | null;
+  termsOfService: Terms | null;
   rules: Rule[];
 };
 /** What a server says of privacy, once an admin has chosen: the statement, or the address of its privacy policy. */
 type Privacy = { kind: 'not_shared'; text: string; updatedAt: string } | { kind: 'policy'; url: string; updatedAt: string };
+/** The server's terms of service, once an admin has set their address. */
+type Terms = { url: string; updatedAt: string };
 
 for (const target of TARGETS) {
   describe(`rules (${target.name})`, () => {
@@ -78,7 +82,7 @@ for (const target of TARGETS) {
 
     it('gives the rules and the modification disclosure to anyone, with a key or without', async () => {
       const { root, alice } = await setup();
-      expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, rules: [] });
+      expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, termsOfService: null, rules: [] });
 
       const at = now();
       const first = await add(root, '  Be kind.  ');
@@ -86,7 +90,7 @@ for (const target of TARGETS) {
       const second = await add(root, 'No spam.\nNot even a little.');
       expect(second).toMatchObject({ position: 2, text: 'No spam.\nNot even a little.' });
 
-      const expected = { modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, rules: [first, second] };
+      const expected = { modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, termsOfService: null, rules: [first, second] };
       expect(await published()).toEqual(expected);
       expect(ok(await req(alice, 'GET', '/rules'))).toEqual(expected);
       // The body's credentials are as good as the headers', as on every route.
@@ -96,9 +100,9 @@ for (const target of TARGETS) {
     it('says it runs a modified version, the release that is based on and where its source is, on a server whose operator says so', async () => {
       const { root } = await setup({ modified: true, sourceUrl: SOURCE });
       const modificationDisclosure = { modified: true, release: RELEASE, sourceUrl: SOURCE };
-      expect(await published()).toEqual({ modificationDisclosure, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, rules: [] });
+      expect(await published()).toEqual({ modificationDisclosure, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, termsOfService: null, rules: [] });
       const rule = await add(root, 'Be kind.');
-      expect(await published()).toEqual({ modificationDisclosure, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, rules: [rule] });
+      expect(await published()).toEqual({ modificationDisclosure, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, termsOfService: null, rules: [rule] });
       // No request changes it: not an admin's, and not one that names it.
       ok(await req(root, 'PATCH', `/rules/${rule.ruleId}`, { text: 'Be kinder.', modified: false, modificationDisclosure: AS_RELEASED }));
       expect((await published()).modificationDisclosure).toEqual(modificationDisclosure);
@@ -106,7 +110,7 @@ for (const target of TARGETS) {
 
     it('says where its source is on a server that runs a release, if its operator says', async () => {
       await setup({ sourceUrl: SOURCE });
-      expect(await published()).toEqual({ modificationDisclosure: { ...AS_RELEASED, sourceUrl: SOURCE }, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, rules: [] });
+      expect(await published()).toEqual({ modificationDisclosure: { ...AS_RELEASED, sourceUrl: SOURCE }, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, termsOfService: null, rules: [] });
     });
 
     it('gives the address to write to for support: the one its operator set, and a placeholder until they do', async () => {
@@ -133,7 +137,7 @@ for (const target of TARGETS) {
       expect(ok(await req(alice, 'GET', '/rules')).minimumAge).toBe(13);
       // It comes with the rest, and beside the rules, not among them.
       const rule = await add(root, 'Be kind.');
-      expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: 13, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, rules: [rule] });
+      expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: 13, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, termsOfService: null, rules: [rule] });
       // No request changes it: not an admin's, and not one that names it.
       ok(await req(root, 'PATCH', `/rules/${rule.ruleId}`, { text: 'Be kinder.', minimumAge: 21 }));
       ok(await req(root, 'POST', '/rules', { text: 'Be older.', minimumAge: 21 }), 201);
@@ -174,7 +178,7 @@ for (const target of TARGETS) {
         expect(ok(await ctx.app.inject({ method: 'GET', url: '/rules', headers: { 'accept-language': 'es-MX' } })).genAi).toBe(genAi);
         // It comes with the rest, and beside the rules, not among them.
         const rule = await add(root, 'Be kind.');
-        expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, rules: [rule] });
+        expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, termsOfService: null, rules: [rule] });
         // No request changes it: not an admin's, and not one that names it.
         ok(await req(root, 'PATCH', `/rules/${rule.ruleId}`, { text: 'Be kinder.', genAi: 'not_allowed' }));
         ok(await req(root, 'POST', '/rules', { text: 'Be human.', genAi: 'disclosure_optional' }), 201);
@@ -191,7 +195,7 @@ for (const target of TARGETS) {
         expect(ok(await ctx.app.inject({ method: 'GET', url: '/rules', headers: { 'accept-language': 'es-MX' } })).postTitles).toBe(postTitles);
         // It comes with the rest, and beside the rules, not among them.
         const rule = await add(root, 'Be kind.');
-        expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, rules: [rule] });
+        expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, termsOfService: null, rules: [rule] });
         // No request changes it: not an admin's, and not one that names it.
         ok(await req(root, 'PATCH', `/rules/${rule.ruleId}`, { text: 'Be kinder.', postTitles: 'off' }));
         ok(await req(root, 'POST', '/rules', { text: 'Be brief.', postTitles: 'on_required' }), 201);
@@ -217,7 +221,7 @@ for (const target of TARGETS) {
       expect(ok(await ctx.app.inject({ method: 'GET', url: '/rules', headers: { 'accept-language': 'es-MX' } })).postTypes).toEqual(taken);
       // It comes with the rest, and beside the rules, not among them.
       const rule = await add(root, 'Be kind.');
-      expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: taken, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, rules: [rule] });
+      expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: taken, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, termsOfService: null, rules: [rule] });
       // No request changes it: not an admin's, and not one that names it.
       ok(await req(root, 'PATCH', `/rules/${rule.ruleId}`, { text: 'Be kinder.', postTypes: ['text'] }));
       ok(await req(root, 'POST', '/rules', { text: 'Be seen.', postTypes: { video: true } }), 201);
@@ -251,7 +255,7 @@ for (const target of TARGETS) {
       expect(ok(await ctx.app.inject({ method: 'GET', url: '/rules', headers: { 'accept-language': 'es-MX' } })).sponsoredLabel).toBe(true);
       // It comes with the rest, and beside the rules, not among them.
       const rule = await add(root, 'Be kind.');
-      expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: true, incentives: null, postCount: 0, privacy: null, rules: [rule] });
+      expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: true, incentives: null, postCount: 0, privacy: null, termsOfService: null, rules: [rule] });
       // No request changes it: not an admin's, and not one that names it.
       ok(await req(root, 'PATCH', `/rules/${rule.ruleId}`, { text: 'Be kinder.', sponsoredLabel: false }));
       ok(await req(root, 'POST', '/rules', { text: 'Be clear.', sponsoredLabel: false }), 201);
@@ -271,7 +275,7 @@ for (const target of TARGETS) {
       expect(ok(await req(alice, 'GET', '/rules')).privacy).toEqual(statement);
       // It comes with the rest, and beside the rules, not among them.
       const rule = await add(root, 'Be kind.');
-      expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: statement, rules: [rule] });
+      expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: statement, termsOfService: null, rules: [rule] });
 
       // The address of a privacy policy takes the statement's place, as the URL parser writes it.
       ctx.clock.now += 60_000;
@@ -302,6 +306,51 @@ for (const target of TARGETS) {
       ok(await req(root, 'PATCH', `/rules/${rule.ruleId}`, { text: 'Be kinder.', privacy: null }));
       ok(await req(root, 'POST', '/rules', { text: 'Be private.', privacy: { kind: 'not_shared' } }), 201);
       expect((await published()).privacy).toMatchObject({ kind: 'policy', url: POLICY });
+    });
+
+    it('gives no terms of service until an admin sets their address, which an admin can change and take away', async () => {
+      const { root, alice } = await setup();
+      const set = (by: User | null, payload: Record<string, unknown>) => req(by, 'PUT', '/rules/terms', payload);
+      expect((await published()).termsOfService).toBeNull();
+
+      const terms = { url: TERMS, updatedAt: now() };
+      expect(ok(await set(root, { url: TERMS }))).toEqual(terms);
+      expect((await published()).termsOfService).toEqual(terms);
+      expect(ok(await req(alice, 'GET', '/rules')).termsOfService).toEqual(terms);
+      // It comes with the rest, beside the rules and what the server says of privacy, and apart from it.
+      ok(await req(root, 'PUT', '/rules/privacy', { kind: 'policy', url: POLICY }));
+      const rule = await add(root, 'Be kind.');
+      expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: { kind: 'policy', url: POLICY, updatedAt: now() }, termsOfService: terms, rules: [rule] });
+
+      // The same address, as the URL parser writes it, is left as it is, with when it was set.
+      ctx.clock.now += 60_000;
+      expect(ok(await set(root, { url: 'HTTPS://Our-Evieverse.example/terms' }))).toEqual(terms);
+      // Another takes its place.
+      const changed = { url: 'http://our-evieverse.example/terms.html', updatedAt: now() };
+      expect(ok(await set(root, { url: 'http://our-evieverse.example/terms.html' }))).toEqual(changed);
+      expect((await published()).termsOfService).toEqual(changed);
+      expect((await ctx.db.selectFrom('server_terms').selectAll().execute()).map((r) => ({ ...r, updated_at: Number(r.updated_at) }))).toEqual([{ id: 'server', url: 'http://our-evieverse.example/terms.html', updated_at: ctx.clock.now }]);
+
+      // An http or https address, or null.
+      for (const payload of [{}, { url: '' }, { url: 'our-evieverse.example/terms' }, { url: 'ftp://our-evieverse.example/terms' }, { url: 'javascript:alert(1)' }, { url: `https://our-evieverse.example/${'x'.repeat(2048)}` }]) {
+        expect((await set(root, payload)).statusCode, JSON.stringify(payload).slice(0, 60)).toBe(400);
+      }
+      // Admins only. A server moderator isn't one.
+      ok(await ctx.app.inject({ method: 'PUT', url: `/moderators/${alice.userId}`, headers: as(root) }), 201);
+      expect(await refused(set(alice, { url: TERMS }))).toEqual([403, ADMIN_ONLY]);
+      expect(await refused(set(alice, { url: null }))).toEqual([403, ADMIN_ONLY]);
+      expect((await set(null, { url: TERMS })).statusCode).toBe(401);
+      // No other request changes it.
+      ok(await req(root, 'PATCH', `/rules/${rule.ruleId}`, { text: 'Be kinder.', termsOfService: null }));
+      expect((await published()).termsOfService).toEqual(changed);
+
+      // Null takes it away, and the server gives none again; what privacy says is left as it is.
+      expect(ok(await set(root, { url: null }))).toBeNull();
+      expect((await published()).termsOfService).toBeNull();
+      expect((await published()).privacy).toMatchObject({ kind: 'policy', url: POLICY });
+      expect(await ctx.db.selectFrom('server_terms').selectAll().execute()).toEqual([]);
+      expect(ok(await set(root, { url: null }))).toBeNull();
+      expect(ok(await set(root, { url: TERMS }))).toEqual({ url: TERMS, updatedAt: now() });
     });
 
     it('makes the statement of privacy in the language the request asks for, and gives the address of a policy the same in any', async () => {
@@ -410,7 +459,7 @@ for (const target of TARGETS) {
       expect(await add(root, 'E', 2)).toMatchObject({ position: 2 });
       expect(await texts()).toEqual(['A', 'E', 'C', 'D']);
       for (const rule of (await published()).rules) ok(await req(root, 'DELETE', `/rules/${rule.ruleId}`));
-      expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, rules: [] });
+      expect(await published()).toEqual({ modificationDisclosure: AS_RELEASED, supportEmail: DEFAULT_SUPPORT_EMAIL, minimumAge: ALL_AGES, genAi: DEFAULT_GEN_AI, postTitles: TEST_TITLES, postTypes: ALL_TYPES, sponsoredLabel: false, incentives: null, postCount: 0, privacy: null, termsOfService: null, rules: [] });
     });
 
     it(`has at most ${MAX_RULES} rules`, async () => {
@@ -438,6 +487,7 @@ for (const target of TARGETS) {
       ok(await req(root, 'DELETE', `/rules/${rule.ruleId}`));
       ok(await req(root, 'PUT', '/rules/privacy', { kind: 'policy', url: POLICY }));
       await req(alice, 'PUT', '/rules/privacy', { kind: 'not_shared' });
+      ok(await req(root, 'PUT', '/rules/terms', { url: TERMS }));
 
       // The changes that went through, and neither the ones that were refused nor the read. The log's order is not theirs.
       const records = (await readAudit(ctx)).filter((r) => r.route?.startsWith('/rules'));
@@ -446,10 +496,12 @@ for (const target of TARGETS) {
         ['PATCH', '/rules/:ruleId', 200, root.userId, { ruleId: rule.ruleId }],
         ['POST', '/rules', 201, root.userId, { ruleId: rule.ruleId }],
         ['PUT', '/rules/privacy', 200, root.userId, {}],
+        ['PUT', '/rules/terms', 200, root.userId, {}],
       ]);
       expect(records.find((r) => r.method === 'PATCH')).toMatchObject({ params: { ruleId: rule.ruleId }, body: { text: 'Be kinder.' } });
       // What the server was made to say of privacy is in the record of the request that changed it.
-      expect(records.find((r) => r.method === 'PUT')).toMatchObject({ body: { kind: 'policy', url: POLICY } });
+      expect(records.find((r) => r.route === '/rules/privacy')).toMatchObject({ body: { kind: 'policy', url: POLICY } });
+      expect(records.find((r) => r.route === '/rules/terms')).toMatchObject({ body: { url: TERMS } });
     });
   });
 }

@@ -100,11 +100,12 @@ Every Evieverse instance serves the same HTTP API.
 | [`GET /users/:userId/payout-address`](#a-creators-payout-address) | The user, or an admin | The user's payout address. |
 | [`PUT /users/:userId/payout-address`](#a-creators-payout-address) | The user, on an instance that offers [creator incentives](#creator-incentives) | Sets the public address the user is paid the instance's incentives at. |
 | **Rules** | | |
-| [`GET /rules`](#get-rules) | Anyone | The server's rules, its minimum age, what it says of content made with generative AI, what it does with post titles, the types of post it takes, whether it marks its ads "Sponsored", what it offers its creators, how many posts it has, what it says of privacy, the email address to write to for support, and its modification disclosure: whether it runs a release of Evieverse or a modified version. |
+| [`GET /rules`](#get-rules) | Anyone | The server's rules, its minimum age, what it says of content made with generative AI, what it does with post titles, the types of post it takes, whether it marks its ads "Sponsored", what it offers its creators, how many posts it has, what it says of privacy, the address of its terms of service, the email address to write to for support, and its modification disclosure: whether it runs a release of Evieverse or a modified version. |
 | [`POST /rules`](#keeping-the-rules) | Admins | Adds a rule. |
 | [`DELETE /rules/:ruleId`](#keeping-the-rules) | Admins | Removes a rule. |
 | [`PATCH /rules/:ruleId`](#keeping-the-rules) | Admins | Changes a rule's text, or its place among the others. |
 | [`PUT /rules/privacy`](#keeping-the-rules) | Admins | Sets what the server says of privacy: that the data stored in it will not be copied externally, exported, or sold, or a link to its privacy policy. |
+| [`PUT /rules/terms`](#keeping-the-rules) | Admins | Sets or removes the link to the server's terms of service. |
 | [`GET /tags/:tag/rules`](#a-hashtags-rules) | Anyone | A hashtag's own rules, which its moderators set. |
 | [`POST /tags/:tag/rules`](#a-hashtags-rules) | The hashtag's moderators, server moderators, and admins | Adds a rule to the hashtag's. |
 | [`DELETE /tags/:tag/rules/:ruleId`](#a-hashtags-rules) | The hashtag's moderators, server moderators, and admins | Removes one of the hashtag's rules. |
@@ -2322,7 +2323,7 @@ What else to know:
 
 ### `GET /rules`
 
-Gives the server's rules, its minimum age, what it says of content made with generative AI, what it does with post titles, the types of post it takes, whether it marks its ads "Sponsored", what it offers its creators, how many posts it has, what it says of privacy, the email address to write to for support, and its modification disclosure. It needs no key, so a client can show all eleven to someone before they register.
+Gives the server's rules, its minimum age, what it says of content made with generative AI, what it does with post titles, the types of post it takes, whether it marks its ads "Sponsored", what it offers its creators, how many posts it has, what it says of privacy, the address of its terms of service, the email address to write to for support, and its modification disclosure. It needs no key, so a client can show all twelve to someone before they register.
 
 ```bash
 curl localhost:3000/rules
@@ -2340,6 +2341,7 @@ curl localhost:3000/rules
   "incentives": { "network": "evm", "currency": "USDC", "pool": "2500", "top": 10, "payout": "laddered", "intervalDays": 30 },
   "postCount": 1284,
   "privacy": { "kind": "not_shared", "text": "Data stored in this instance will not be copied externally, exported, or sold", "updatedAt": "2026-11-20T10:00:00.000Z" },
+  "termsOfService": { "url": "https://example.com/terms", "updatedAt": "2026-11-20T10:05:00.000Z" },
   "rules": [
     { "ruleId": "0b7c0f5e-…", "position": 1, "text": "Be kind.", "createdAt": "2026-11-15T14:02:00.000Z", "updatedAt": "2026-11-15T14:02:00.000Z" },
     { "ruleId": "5e1a9d42-…", "position": 2, "text": "No spam.", "createdAt": "2026-11-15T14:03:00.000Z", "updatedAt": "2026-11-15T14:03:00.000Z" }
@@ -2361,6 +2363,7 @@ curl localhost:3000/rules
 | `incentives` | What the server offers its creators ([Creator incentives](#creator-incentives)), which the server's operator sets (`MONETIZATION_INCENTIVES` and the settings beside it). It's always there, and `null` on a server that offers none, which is what one whose operator set nothing gives. Otherwise it's `{ network, currency, pool, top, payout, intervalDays }`. `network` is what the server pays on, and so the kind of [address](#a-creators-payout-address) a creator gives it: `"bitcoin"`, `"evm"` or `"solana"`. `currency` is what it pays in, as its operator named it, to show as it's written (`"USDC"`). `pool` is how much of it one payout interval shares, a decimal as a string (`"2500"`, `"0.05"`). `top` is how many creators an interval pays, `payout` is how the pool is shared among them, `"even"` or `"laddered"` ([what a place is owed](#what-a-place-is-owed)), and `intervalDays` is how long an interval is. It's the offer and nothing more: nobody's engagement score is in it, or anywhere a creator can read. The server pays nobody itself, and checks no payment: its admins pay. No request changes it. |
 | `postCount` | How many posts the server has: a whole number, and `0` on a server with none. It's always there, and nobody sets it: the server counts them. It counts the posts anyone can read, each once, whatever its type and however many hashtags it has: a [repost](#post-repost) is no post of its own, and the server's entry for a [post on another server](#a-post-on-another-server) is one. A post that waits in the [moderation queue](#moderation) isn't counted until it's accepted. It's as of the compactor's last run, as feeds are: a new post is counted when it's in feeds, and a deleted one is out of the count by the run that deletes it. Each hashtag's own count is in [`GET /tags`](#get-tags). On a server that had posts before it counted them, it's short of those posts until its operator has run the reindex once ([IAC.md](IAC.md#upgrading-to-post-counts)). |
 | `privacy` | What the server says of the privacy of the data stored in it, which its admins choose ([`PUT /rules/privacy`](#keeping-the-rules)). It's one of two things, told apart by `kind`. `{ "kind": "not_shared", "text": "...", "updatedAt": "..." }` is the statement: `text` is "Data stored in this instance will not be copied externally, exported, or sold", in the language the request's `Accept-Language` header asks for, to show as it's written. `{ "kind": "policy", "url": "...", "updatedAt": "..." }` is a link to the server's privacy policy: `url` is an `http` or `https` address, the same in every language, which the server doesn't read. `updatedAt` is when an admin last changed what the server says. `null` on a server whose admins have chosen neither, which says nothing of privacy: show nothing in its place. It's the admins' statement: the server holds nobody to it. |
+| `termsOfService` | A link to the server's terms of service, which its admins set ([`PUT /rules/terms`](#keeping-the-rules)): `{ "url": "...", "updatedAt": "..." }`. `url` is an `http` or `https` address, the same in every language, which the server doesn't read, and `updatedAt` is when an admin last changed it. `null` on a server whose admins have set none, or removed it: show nothing in its place. The server holds nobody to what the terms say. |
 | `rules` | Every rule, in the order the admins gave them. It's the whole list: there are no pages, and a server has at most 100. `[]` where there are none. |
 | `rules[].createdAt`, `rules[].updatedAt` | When the rule was added, and when its text or its place was last changed. A rule that moved only because another was added, moved or removed keeps its `updatedAt`. |
 
@@ -2368,7 +2371,7 @@ The server gives the rules and does nothing else with them: no post is checked a
 
 ### Keeping the rules
 
-Admins add, change and remove rules, and choose what the server says of privacy. These authenticate as the other write endpoints do; anyone else gets `403`.
+Admins add, change and remove rules, choose what the server says of privacy, and set the link to its terms of service. These authenticate as the other write endpoints do; anyone else gets `403`.
 
 | Endpoint | What it does |
 | --- | --- |
@@ -2376,10 +2379,11 @@ Admins add, change and remove rules, and choose what the server says of privacy.
 | `PATCH /rules/:ruleId` | `{ "text": "...", "position": 1 }`, either or both: changes the rule's text, moves it to that place, or both, and returns the rule. With neither, `400`. A rule that's already what the request asks for is left as it is. |
 | `DELETE /rules/:ruleId` | Removes the rule: `{ ruleId, wasThere }`. The rules after it move up by one. |
 | `PUT /rules/privacy` | Sets what the server says of privacy, and returns it as `GET /rules` gives it, as `privacy`. `{ "kind": "not_shared" }` is the statement that the data stored in the instance will not be copied externally, exported, or sold. `{ "kind": "policy", "url": "https://example.com/privacy" }` is a link to the server's privacy policy: `url` is an `http` or `https` address of at most 2,048 characters, kept as a URL parser writes it. Either takes the place of the other. What the server already says is left as it is, `updatedAt` included. |
+| `PUT /rules/terms` | `{ "url": "https://example.com/terms" }` sets the link to the server's terms of service, and returns it as `GET /rules` gives it, as `termsOfService`. `url` is an `http` or `https` address of at most 2,048 characters, kept as a URL parser writes it. The address the server already gives is left as it is, `updatedAt` included. `{ "url": null }` removes the link, and returns `null`. |
 
-A rule that doesn't exist gets `404` from `PATCH`, and `wasThere: false` from `DELETE`. A `ruleId` that isn't an id, an empty or too long `text`, or a `position` that isn't a whole number from 1 gets `400`. So does a `kind` that is neither of the two, and a `policy` without a `url`, or with one that isn't an `http` or `https` address.
+A rule that doesn't exist gets `404` from `PATCH`, and `wasThere: false` from `DELETE`. A `ruleId` that isn't an id, an empty or too long `text`, or a `position` that isn't a whole number from 1 gets `400`. So does a `kind` that is neither of the two, and a `policy` without a `url`, or with one that isn't an `http` or `https` address; and for `PUT /rules/terms`, a missing `url`, or one that is neither `null` nor an `http` or `https` address.
 
-Until an admin sets it, the server says nothing of privacy (`privacy` is `null`). Once it's set, no request takes it back to that: it's one of the two from then on.
+Until an admin sets it, the server says nothing of privacy (`privacy` is `null`). Once it's set, no request takes it back to that: it's one of the two from then on. The terms of service are different: an admin can remove their link, and `termsOfService` is `null` again.
 
 ### A hashtag's rules
 

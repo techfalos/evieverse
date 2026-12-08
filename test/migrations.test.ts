@@ -7,7 +7,7 @@ import { resetDatabase, TARGETS } from './helpers.js';
 
 describe('SQL migrations', () => {
   it('has the portable schema migrations, in order', () => {
-    expect(Object.keys(sqlMigrations())).toEqual(['0001_initial', '0002_pending_writes', '0003_staged_removals', '0004_unnumbered_writes', '0005_origin_gone', '0006_export_indexes', '0007_media', '0008_mention_notices', '0009_search', '0010_unlikes', '0011_tag_moderation', '0012_profiles', '0013_repost_removals', '0014_tag_log', '0015_moderator_activity', '0016_quarantine', '0017_claims_at_once', '0018_views_dislikes', '0019_splash', '0020_post_counts', '0021_privacy', '0022_message_mentions', '0023_incentives', '0024_private_posts']);
+    expect(Object.keys(sqlMigrations())).toEqual(['0001_initial', '0002_pending_writes', '0003_staged_removals', '0004_unnumbered_writes', '0005_origin_gone', '0006_export_indexes', '0007_media', '0008_mention_notices', '0009_search', '0010_unlikes', '0011_tag_moderation', '0012_profiles', '0013_repost_removals', '0014_tag_log', '0015_moderator_activity', '0016_quarantine', '0017_claims_at_once', '0018_views_dislikes', '0019_splash', '0020_post_counts', '0021_privacy', '0022_message_mentions', '0023_incentives', '0024_private_posts', '0025_terms']);
   });
 
   it('splits scripts into statements, ignoring comment lines', () => {
@@ -53,6 +53,7 @@ describe('SQL migrations', () => {
         'server_counts',
         'server_privacy',
         'server_rules',
+        'server_terms',
         'staged_removals',
         'tag_moderation',
         'tag_moderation_log',
@@ -109,6 +110,7 @@ describe('SQL migrations', () => {
       expect(await columns('tags')).toEqual(['created_at', 'last_appended_at', 'name', 'post_count']);
       expect(await columns('server_counts')).toEqual(['id', 'post_count']);
       expect(await columns('server_privacy')).toEqual(['id', 'kind', 'policy_url', 'updated_at']);
+      expect(await columns('server_terms')).toEqual(['id', 'updated_at', 'url']);
       expect(await columns('tag_pairs')).toEqual(['posts', 'tag_a', 'tag_b', 'updated_at']);
       expect(await columns('moderation_queue')).toEqual(['content_id', 'created_at', 'trust_score']);
       expect(await columns('tag_moderation')).toEqual(['applied_at', 'content_id', 'decided_at', 'decision', 'moderator_id', 'tag']);
@@ -175,6 +177,8 @@ describe('SQL migrations', () => {
       expect(await db.selectFrom('server_counts').selectAll().execute()).toEqual([{ id: 'server', post_count: 0 }]);
       // The server says nothing of privacy until an admin chooses what it says: no migration makes the statement for them.
       expect(await db.selectFrom('server_privacy').selectAll().execute()).toEqual([]);
+      // Nor does it give terms of service until an admin sets their address.
+      expect(await db.selectFrom('server_terms').selectAll().execute()).toEqual([]);
       // A user dislikes a post once, and may like it too. A dislike goes with its post, and with its user.
       await sql`INSERT INTO dislikes (user_id, content_id, created_at) VALUES ('u1', 'c1', 5), ('u3', 'c1', 5), ('u3', 'c2', 5)`.execute(db);
       await sql`INSERT INTO likes (user_id, content_id, created_at) VALUES ('u1', 'c1', 5)`.execute(db);

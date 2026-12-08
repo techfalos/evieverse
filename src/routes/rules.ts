@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { authenticate } from '../auth/apiKey.js';
 import type { AuthUser } from '../auth/apiKey.types.js';
 import { updateOnConflict, type Db } from '../db/index.js';
-import type { ServerPrivacyTable, ServerRulesTable } from '../db/schema.js';
+import type { ServerPrivacyTable, ServerRulesTable, ServerTermsTable } from '../db/schema.js';
 import type { AppDeps } from '../deps.types.js';
 import { badRequest, conflict, forbidden, notFound } from '../http/errors.js';
 import { say } from '../http/language.js';
@@ -46,6 +46,12 @@ const PrivacyBody = z.discriminatedUnion('kind', [Credentials.extend({ kind: z.l
 
 /** The id of the one row of `server_privacy`. */
 const PRIVACY_ROW = 'server';
+
+/** What PUT /rules/terms says: the address of the terms of service (`url`), an http or https URL, or null to take it away. */
+const TermsBody = Credentials.extend({ url: LinkUrl.nullable() });
+
+/** The id of the one row of `server_terms`. */
+const TERMS_ROW = 'server';
 
 /** The columns of a rule the routes read, which `server_rules` and `tag_rules` both have. */
 const COLUMNS = ['id', 'sort_order', 'body', 'created_at', 'updated_at'] as const;
@@ -216,10 +222,21 @@ function privacyRecord(req: FastifyRequest, row: PrivacyRow | undefined) {
   return null;
 }
 
+/** What `server_terms` holds of the server's terms of service. */
+type TermsRow = Pick<ServerTermsTable, 'url' | 'updated_at'>;
+
+/** The address of the server's terms of service (the one row of `server_terms`): undefined on a server whose admins have set none. */
+function termsRow(db: Db): Promise<TermsRow | undefined> {
+  return db.selectFrom('server_terms').select(['url', 'updated_at']).where('id', '=', TERMS_ROW).executeTakeFirst();
+}
+
+/** The server's terms of service, as responses give them: their address, and when an admin set it. Null where none has. */
+const termsRecord = (row: TermsRow | undefined) => (row ? { url: row.url, updatedAt: iso(row.updated_at) } : null);
+
 /**
  * The server's rules, its minimum age, what it says of generative AI, what it does with post
  * titles, the types of post it takes, whether it marks its ads "Sponsored", what it offers its
- * creators, what it says of privacy, its support address and its modification disclosure; and
+ * creators, what it says of privacy, the address of its terms of service, its support address and its modification disclosure; and
  * each hashtag's rules.
  *
  * The rules are what the operator asks of the people who use the server, a list its admins keep
@@ -275,12 +292,16 @@ function privacyRecord(req: FastifyRequest, row: PrivacyRow | undefined) {
  * server says nothing of it: the statement is a promise, and the server makes it for nobody.
  * The server holds nobody to it either: it is what the operator tells the people who use it.
  *
+ * The address of the server's terms of service is its admins' too, kept the same way (PUT
+ * /rules/terms, `server_terms`), and none until one of them sets it. They can take it away again.
+ * The server doesn't fetch it, and holds nobody to what is there.
+ *
  * What the server offers its creators is its incentives (`MONETIZATION_INCENTIVES`, see
  * src/incentives.ts): the operator's to set, and off unless they turn them on. GET /rules gives
  * the offer as the settings have it, so a creator knows which network to give an address of,
  * and what there is to earn: never a score, which only admins read.
  *
- * GET /rules gives all ten to anyone, with a key or without, so a client can show them to
+ * GET /rules gives all eleven to anyone, with a key or without, so a client can show them to
  * someone before they register. GET /tags/:tag/rules gives a hashtag's the same way.
  *
  * GET /rules also says how large the server is: how many posts it has (`postCount`), which is
@@ -321,7 +342,8 @@ export function rulesRoutes(app: FastifyInstance, deps: AppDeps) {
    * the pool is shared (`payout`: `even` or `laddered`) and the interval in days; null on a
    * server that offers none. It says nothing of anyone's score.
    * `postCount` is how many posts the server has (see postCount). `privacy` is what the server
-   * says of privacy (see privacyRecord): null until an admin chooses.
+   * says of privacy (see privacyRecord): null until an admin chooses. `termsOfService` is the
+   * address of its terms of service (see termsRecord): null until an admin sets one.
    */
   app.get('/rules', async (req) => ({
     modificationDisclosure: { modified: config.modified, release: RELEASE, sourceUrl: config.sourceUrl },
@@ -334,6 +356,7 @@ export function rulesRoutes(app: FastifyInstance, deps: AppDeps) {
     incentives: incentiveTerms(config),
     postCount: await postCount(db),
     privacy: privacyRecord(req, await privacyRow(db)),
+    termsOfService: termsRecord(await termsRow(db)),
     rules: (await serverRules.inOrder(db)).map(record),
   }));
 
@@ -353,6 +376,26 @@ export function rulesRoutes(app: FastifyInstance, deps: AppDeps) {
     const change = { kind: body.kind, policy_url: policyUrl, updated_at: now() };
     await updateOnConflict(db.insertInto('server_privacy').values({ id: PRIVACY_ROW, ...change }), config.db.dialect, 'id', change).execute();
     return privacyRecord(req, change);
+  });
+
+  /**
+   * Sets the address of the server's terms of service, which GET /rules gives as
+   * `termsOfService`: `{ url }`, an http or https URL, or `{ url: null }` to take it away. Admins
+   * only. Answers what GET /rules then gives. A request for what the server already gives writes
+   * nothing.
+   */
+  app.put('/rules/terms', async (req) => {
+    const body = TermsBody.parse(req.body ?? {});
+    await asAdmin(req, body);
+    if (body.url === null) {
+      await db.deleteFrom('server_terms').where('id', '=', TERMS_ROW).execute();
+      return null;
+    }
+    const current = await termsRow(db);
+    if (current?.url === body.url) return termsRecord(current);
+    const change = { url: body.url, updated_at: now() };
+    await updateOnConflict(db.insertInto('server_terms').values({ id: TERMS_ROW, ...change }), config.db.dialect, 'id', change).execute();
+    return termsRecord(change);
   });
 
   /**

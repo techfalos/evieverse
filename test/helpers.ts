@@ -149,6 +149,7 @@ export const TABLES = [
   'compactor_lease',
   'server_counts',
   'server_privacy',
+  'server_terms',
   'tag_pairs',
   'tags',
   'content',
