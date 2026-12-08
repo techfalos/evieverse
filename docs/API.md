@@ -19,91 +19,105 @@ Every Evieverse instance serves the same HTTP API.
 
 | Endpoint | Who can call it | What it does |
 | --- | --- | --- |
-| [`POST /register`](#post-register) | Anyone | Creates an account and returns its API key, once a [challenge](#challenges) is solved. An admin's request needs none. |
-| [`GET /challenges/:challengeId/audio`](#get-challengeschallengeidaudio) | Anyone who has the challenge | A [challenge](#challenges)'s characters read out, for people who can't read its image. |
-| [`GET /users/:userId`](#get-usersuserid-and-patch-usersuserid) | Anyone | A user's public profile and roles. |
-| [`PATCH /users/:userId`](#get-usersuserid-and-patch-usersuserid) | The user | Changes the user's language, whether they take part in messages between users, whether they show whom they follow and who follows them, or their profile's bio and links. |
-| [`PUT /users/:userId/avatar`](#the-avatar) | The user | Sets the user's avatar, made of the image the request sends. |
-| [`DELETE /users/:userId/avatar`](#the-avatar) | The user | Takes the user's avatar away. |
-| [`GET /users/:userId/avatar`](#the-avatar) | Anyone | A user's avatar. |
-| [`GET /users/:userId/posts`](#get-usersuseridposts) | Anyone | A user's posts, newest first, a page at a time, with the posts they pinned. |
+| **Challenges** | | |
+| [`GET /challenges/:challengeId/audio`](#get-challengeschallengeidaudio) | Any challenge | Reads the [challenge](#challenges) characters aloud  |
+| **Accounts** | | |
+| [`GET /languages`](#get-languages) | Anyone | Languages available on the instance. |
+| [`POST /register`](#post-register) | Anyone | Creates an account and returns its API key, once a [challenge](#challenges) is solved. Admins do not need to solve a challenge |
+| [`DELETE /users/:userId`](#delete-usersuserid) | The user, or an admin | Deletes an account. |
+| [`GET /users/:userId`](#get-usersuserid-and-patch-usersuserid) | Anyone | Gets a user's public profile and roles. |
+| [`PATCH /users/:userId`](#get-usersuserid-and-patch-usersuserid) | The user | Changes the user's settings |
+| [`DELETE /users/:userId/avatar`](#the-avatar) | The user | Removes the user's avatar. |
+| [`GET /users/:userId/avatar`](#the-avatar) | Anyone | Gets a user's avatar. |
+| [`PUT /users/:userId/avatar`](#the-avatar) | The user | Sets the user's avatar. |
+| [`GET /users/:userId/export`](#get-usersuseridexport) | The user | Export a user's data. |
+| [`POST /users/:userId/key`](#post-usersuseridkey) | The user, or an admin | Replaces the user's API key with a new one. |
+| [`DELETE /users/:userId/pinned/:contentId`](#pinned-posts) | The user | Unpins one of the user's posts from their profile. |
 | [`PUT /users/:userId/pinned/:contentId`](#pinned-posts) | The user | Pins one of the user's posts to their profile. |
-| [`DELETE /users/:userId/pinned/:contentId`](#pinned-posts) | The user | Unpins it. |
-| [`POST /users/:userId/key`](#post-usersuseridkey) | The user, or an admin | Replaces the user's API key with a new one, and revokes the old one. |
-| [`DELETE /users/:userId`](#delete-usersuserid) | The user, or an admin | Deletes an account, and the posts it published. |
-| [`GET /users/:userId/export`](#get-usersuseridexport) | The user | The user's export of their own data: everything the instance holds of them, a page at a time. |
-| [`GET /whoami`](#get-whoami) | Any user | The account a key belongs to, its roles, whether it's banned or barred from claiming hashtags, its language and its settings. |
-| [`GET /languages`](#get-languages) | Anyone | The languages the instance answers in. |
-| [`POST /store`](#post-store) | Any user | Creates a post, or updates one of the user's own. |
-| [`POST /uploads`](#post-uploads) | Any user | Gives a link for sending a large file straight to the content store. |
-| [`GET /content/:contentId`](#get-contentcontentid) | Anyone | A post: its credit, text, hashtags, likes, views and dislikes. Read with a user's credentials, it counts as a view of the post. |
-| [`GET /content/:contentId/raw`](#get-contentcontentid) | Anyone | A post's bytes. |
-| [`GET /content/:contentId/raw/:n`](#get-contentcontentid) | Anyone | Image number `n` of an image post of several images (an album). |
+| [`GET /users/:userId/posts`](#get-usersuseridposts) | Anyone | Paginated view of a user's posts, newest first. |
+| [`GET /whoami`](#get-whoami) | Any user | Get this user's account info |
+| **Posts** | | |
+| [`DELETE /content/:contentId`](#delete-contentcontentid) | The publisher or an admin | Deletes a post. |
+| [`GET /content/:contentId`](#get-contentcontentid) | Anyone | Gets a post. |
+| [`GET /content/:contentId/attestation`](#attestations) | Anyone | Gets the signed key for a post. |
+| [`GET /content/:contentId/raw`](#get-contentcontentid) | Anyone | Gets a post's bytes. |
+| [`GET /content/:contentId/raw/:n`](#get-contentcontentid) | Anyone | Gets image number `n` of an image post. |
 | [`GET /content/:contentId/video/:videoId/:file`](#videos) | Anyone | A file of a post's processed video: its poster, or a playlist or segment of its adaptive stream. |
-| [`DELETE /content/:contentId`](#delete-contentcontentid) | The publisher, or an admin | Deletes a post. |
-| [`POST /repost`](#post-repost) | Any user | Reposts someone else's post: gives it more hashtags, under which it shows as a new post, as it does to the reposter's followers. |
-| [`POST /repost/refresh`](#refreshing-a-repost) | Any user | Brings the instance's entry for a post on another server up to what that server now signs of it: its summary as it is now, or that it's gone. |
-| [`GET /content/:contentId/attestation`](#attestations) | Anyone | A post as the instance signs it, for a repost of it on another server. Where there's no post, a signed word of that. |
-| [`GET /repost/keys`](#attestations) | Anyone | The public keys the instance signs its posts' attestations with. |
-| [`POST /like`](#post-like) | Any user | Likes a post, or a comment on one. |
-| [`DELETE /like`](#delete-like) | Any user | Takes back the user's like of a post, or of a comment on one. |
-| [`POST /dislike`](#post-dislike) | Any user, on an instance that has dislikes on | Dislikes a post. |
 | [`DELETE /dislike`](#delete-dislike) | Any user | Takes back the user's dislike of a post. |
+| [`POST /dislike`](#post-dislike) | Any user, on an instance that has dislikes on | Dislikes a post. |
+| [`DELETE /like`](#delete-like) | Any user | Takes back the user's like of a post, or of a comment on one. |
+| [`POST /like`](#post-like) | Any user | Likes a post, or a comment on one. |
 | [`POST /report`](#post-report) | Any user | Reports a post, or a comment on one, to the server's moderators. |
+| [`POST /repost`](#post-repost) | Any user | Reposts someone else's post: gives it more hashtags, under which it shows as a new post, as it does to the reposter's followers. |
+| [`GET /repost/keys`](#attestations) | Anyone | The public keys the instance signs its posts' attestations with. |
+| [`POST /repost/refresh`](#refreshing-a-repost) | Any user | Brings the instance's entry for a post on another server up to what that server now signs of it: its summary as it is now, or that it's gone. |
+| [`POST /store`](#post-store) | Any user | Creates a post, or updates one of the user's own. |
+| [`GET /tagging`](#get-tagging) | Anyone | Which hashtags a post can have: any, or the ones the instance lists. |
+| [`POST /uploads`](#post-uploads) | Any user | Gives a link for sending a large file straight to the content store. |
+| **Comments** | | |
 | [`GET /content/:contentId/comments`](#reading-comments) | Anyone | The comments on a post, a page at a time, each with the replies to it and the replies to those. |
-| [`GET /content/:contentId/comments/:commentId/replies`](#reading-comments) | Anyone | The replies to a comment, a page at a time, each with the rest of its thread. |
-| [`GET /content/:contentId/comments/:commentId`](#reading-comments) | Anyone | One comment. |
-| [`GET /content/:contentId/comments/:commentId/raw`](#reading-comments) | Anyone | The bytes of a comment's image or video. |
 | [`POST /content/:contentId/comments`](#post-contentcontentidcomments) | Any user | Comments on a post that takes comments, or replies to a comment on it. |
-| [`PATCH /content/:contentId/comments/:commentId`](#patch-contentcontentidcommentscommentid) | The comment's author | Edits a comment's text. |
 | [`DELETE /content/:contentId/comments/:commentId`](#delete-contentcontentidcommentscommentid) | The comment's author, the post's publisher, or an admin | Deletes a comment. |
-| [`PUT /users/:userId/following/:followeeId`](#following) | The user | Follows a user. |
-| [`DELETE /users/:userId/following/:followeeId`](#following) | The user | Stops following a user. |
-| [`GET /users/:userId/following`](#following) | The user, or anyone if the user shows the list | Lists whom a user follows. |
+| [`GET /content/:contentId/comments/:commentId`](#reading-comments) | Anyone | One comment. |
+| [`PATCH /content/:contentId/comments/:commentId`](#patch-contentcontentidcommentscommentid) | The comment's author | Edits a comment's text. |
+| [`GET /content/:contentId/comments/:commentId/raw`](#reading-comments) | Anyone | The bytes of a comment's image or video. |
+| [`GET /content/:contentId/comments/:commentId/replies`](#reading-comments) | Anyone | The replies to a comment, a page at a time, each with the rest of its thread. |
+| **Following** | | |
 | [`GET /users/:userId/followers`](#following) | The user, or anyone if the user shows the list | Lists who follows a user. |
-| [`GET /users/:userId/inbox`](#reading-the-inbox) | The user | The user's inbox: the messages users sent them, and the server's notices about their posts and mutes, and of the posts and comments that mention them. |
-| [`POST /users/:userId/inbox/read`](#reading-the-inbox) | The user | Marks what's in the inbox as read. |
-| [`DELETE /users/:userId/inbox/:messageId`](#reading-the-inbox) | The user | Deletes a message or a notice from the inbox. |
+| [`GET /users/:userId/following`](#following) | The user, or anyone if the user shows the list | Lists whom a user follows. |
+| [`DELETE /users/:userId/following/:followeeId`](#following) | The user | Stops following a user. |
+| [`PUT /users/:userId/following/:followeeId`](#following) | The user | Follows a user. |
+| **Inbox** | | |
 | [`POST /messages`](#post-messages) | Any user | Sends another user a message. |
-| [`PUT /users/:userId/blocked/:blockedId`](#blocks) | The user | Blocks a user: no message goes between the two, neither follows the other, and the blocked user can't comment on the user's posts, reply to the user's comments or repost the user's posts. |
-| [`DELETE /users/:userId/blocked/:blockedId`](#blocks) | The user | Ends a block. |
 | [`GET /users/:userId/blocked`](#blocks) | The user | Lists whom the user blocks. |
+| [`DELETE /users/:userId/blocked/:blockedId`](#blocks) | The user | Ends a block. |
+| [`PUT /users/:userId/blocked/:blockedId`](#blocks) | The user | Blocks a user: no message goes between the two, neither follows the other, and the blocked user can't comment on the user's posts, reply to the user's comments or repost the user's posts. |
+| [`GET /users/:userId/inbox`](#reading-the-inbox) | The user | The user's inbox: the messages users sent them, and the server's notices about their posts and mutes, and of the posts and comments that mention them. |
+| [`DELETE /users/:userId/inbox/:messageId`](#reading-the-inbox) | The user | Deletes a message or a notice from the inbox. |
+| [`POST /users/:userId/inbox/read`](#reading-the-inbox) | The user | Marks what's in the inbox as read. |
+| **Feeds** | | |
 | [`GET /feed`](#get-feed) | Anyone | A feed of one or more hashtags. |
 | [`GET /feed/following`](#get-feedfollowing) | The user, or anyone if the user shows whom they follow | The posts of the users a user follows. |
-| [`GET /tagging`](#get-tagging) | Anyone | Which hashtags a post can have: any, or the ones the instance lists. |
 | [`GET /tags`](#get-tags) | Anyone | Lists the hashtags posts have used, each with how many posts it has, a page at a time: most recently active first, or the most popular first. |
+| **Search** | | |
 | [`GET /search`](#search) | Anyone | Finds users by the start of their username, or posts by the words of their text and by their hashtags. |
-| [`GET /monetization/ads/:adId/click`](#get-monetizationadsadidclick) | Anyone | An ad's link: counts a click on the ad, and redirects to where the ad leads. |
-| [`GET /monetization/ads/:adId/image`](#get-monetizationadsadidimage) | Anyone | An image ad's image. |
-| [`POST /monetization/ads`](#keeping-the-ads) | Admins | Creates an ad. |
+| **Ads** | | |
 | [`GET /monetization/ads`](#keeping-the-ads) | Admins | Lists the ads, with how many clicks each has had. |
+| [`POST /monetization/ads`](#keeping-the-ads) | Admins | Creates an ad. |
+| [`DELETE /monetization/ads/:adId`](#keeping-the-ads) | Admins | Deletes an ad, and its image. |
 | [`GET /monetization/ads/:adId`](#keeping-the-ads) | Admins | One ad. |
 | [`PATCH /monetization/ads/:adId`](#keeping-the-ads) | Admins | Changes an ad. |
-| [`DELETE /monetization/ads/:adId`](#keeping-the-ads) | Admins | Deletes an ad, and its image. |
-| [`PUT /users/:userId/payout-address`](#a-creators-payout-address) | The user, on an instance that offers [creator incentives](#creator-incentives) | Sets the public address the user is paid the instance's incentives at. |
-| [`GET /users/:userId/payout-address`](#a-creators-payout-address) | The user, or an admin | The user's payout address. |
-| [`DELETE /users/:userId/payout-address`](#a-creators-payout-address) | The user | Removes the user's payout address. |
+| [`GET /monetization/ads/:adId/click`](#get-monetizationadsadidclick) | Anyone | An ad's link: counts a click on the ad, and redirects to where the ad leads. |
+| [`GET /monetization/ads/:adId/image`](#get-monetizationadsadidimage) | Anyone | An image ad's image. |
+| **Creator incentives** | | |
 | [`GET /monetization/incentives`](#keeping-the-incentives) | Admins | What the instance offers its creators, the payout period that's open, how the job that scores it is doing, and how many payouts wait to be paid. |
-| [`GET /monetization/incentives/periods`](#keeping-the-incentives) | Admins | The payout periods, newest first, a page at a time. |
-| [`GET /monetization/incentives/periods/:periodId/scores`](#keeping-the-incentives) | Admins | A period's engagement scores, highest first, a page at a time. |
-| [`GET /monetization/incentives/periods/:periodId/payouts`](#keeping-the-incentives) | Admins | A period's payouts: who is owed what, and the address to pay it to. |
 | [`POST /monetization/incentives/payouts/:payoutId/paid`](#keeping-the-incentives) | Admins | Records that a payout was paid, with the id of the transaction that paid it. |
 | [`POST /monetization/incentives/payouts/:payoutId/void`](#keeping-the-incentives) | Admins | Voids a payout that's pending. |
+| [`GET /monetization/incentives/periods`](#keeping-the-incentives) | Admins | The payout periods, newest first, a page at a time. |
+| [`GET /monetization/incentives/periods/:periodId/payouts`](#keeping-the-incentives) | Admins | A period's payouts: who is owed what, and the address to pay it to. |
+| [`GET /monetization/incentives/periods/:periodId/scores`](#keeping-the-incentives) | Admins | A period's engagement scores, highest first, a page at a time. |
+| [`DELETE /users/:userId/payout-address`](#a-creators-payout-address) | The user | Removes the user's payout address. |
+| [`GET /users/:userId/payout-address`](#a-creators-payout-address) | The user, or an admin | The user's payout address. |
+| [`PUT /users/:userId/payout-address`](#a-creators-payout-address) | The user, on an instance that offers [creator incentives](#creator-incentives) | Sets the public address the user is paid the instance's incentives at. |
+| **Rules** | | |
 | [`GET /rules`](#get-rules) | Anyone | The server's rules, its minimum age, what it says of content made with generative AI, what it does with post titles, the types of post it takes, whether it marks its ads "Sponsored", what it offers its creators, how many posts it has, what it says of privacy, the email address to write to for support, and its modification disclosure: whether it runs a release of Evieverse or a modified version. |
 | [`POST /rules`](#keeping-the-rules) | Admins | Adds a rule. |
-| [`PATCH /rules/:ruleId`](#keeping-the-rules) | Admins | Changes a rule's text, or its place among the others. |
 | [`DELETE /rules/:ruleId`](#keeping-the-rules) | Admins | Removes a rule. |
+| [`PATCH /rules/:ruleId`](#keeping-the-rules) | Admins | Changes a rule's text, or its place among the others. |
 | [`PUT /rules/privacy`](#keeping-the-rules) | Admins | Sets what the server says of privacy: that the data stored in it will not be copied externally, exported, or sold, or a link to its privacy policy. |
 | [`GET /tags/:tag/rules`](#a-hashtags-rules) | Anyone | A hashtag's own rules, which its moderators set. |
 | [`POST /tags/:tag/rules`](#a-hashtags-rules) | The hashtag's moderators, server moderators, and admins | Adds a rule to the hashtag's. |
-| [`PATCH /tags/:tag/rules/:ruleId`](#a-hashtags-rules) | The hashtag's moderators, server moderators, and admins | Changes one of the hashtag's rules, or its place among the others. |
 | [`DELETE /tags/:tag/rules/:ruleId`](#a-hashtags-rules) | The hashtag's moderators, server moderators, and admins | Removes one of the hashtag's rules. |
-| [`GET /tags/moderation`](#several-hashtags-at-once) | Anyone | The moderators, the rules and the blocked words of several hashtags, in one request. The blocked words are given only for the hashtags the caller moderates. |
-| [`GET /tags/moderated`](#the-hashtags-that-have-a-moderator) | Anyone | The hashtags that have a moderator, each with its moderators, a page at a time. |
-| [`POST /tags/:tag/claim`](#claiming-a-hashtag) | Any user, where publishers choose their posts' hashtags | Claims a hashtag that has no moderator: the user moderates it from then on. |
-| [The moderation endpoints](#moderation-endpoints) | Mostly admins and moderators | Roles, bans, who is barred from claiming hashtags, blocked words, mutes, a hashtag's moderators, the two kinds of moderation queue, a hashtag's log, and the report queue. |
+| [`PATCH /tags/:tag/rules/:ruleId`](#a-hashtags-rules) | The hashtag's moderators, server moderators, and admins | Changes one of the hashtag's rules, or its place among the others. |
+| **Moderation** | | |
 | [`/moderation/quarantine` and the endpoints under it](#the-quarantine) | Admins | The files that matched the server's list of hashes of known child sexual abuse material, where the server keeps them: listing them, reading one, recording the report made of it, and deleting one that was never reported. |
+| [`POST /tags/:tag/claim`](#claiming-a-hashtag) | Any user, where publishers choose their posts' hashtags | Claims a hashtag that has no moderator: the user moderates it from then on. |
+| [`GET /tags/moderated`](#the-hashtags-that-have-a-moderator) | Anyone | The hashtags that have a moderator, each with its moderators, a page at a time. |
+| [`GET /tags/moderation`](#several-hashtags-at-once) | Anyone | The moderators, the rules and the blocked words of several hashtags, in one request. The blocked words are given only for the hashtags the caller moderates. |
+| [The moderation endpoints](#moderation-endpoints) | Mostly admins and moderators | Roles, bans, who is barred from claiming hashtags, blocked words, mutes, a hashtag's moderators, the two kinds of moderation queue, a hashtag's log, and the report queue. |
+| **The CLI download** | | |
 | [`GET /cli` and the files under it](#the-cli-download) | Anyone | The CLI the instance ships. |
+| **Health** | | |
 | `GET /health` | Anyone | `{ "ok": true }`, for a load balancer to check. |
 
 ## Conventions
@@ -2845,45 +2859,45 @@ They authenticate as the other write endpoints do. `:tag` is a hashtag as `/feed
 | Endpoint | Who | What it does |
 | --- | --- | --- |
 | `GET /admins` | Admins | The server's admins, by username: `{ admins: [{ userId, username }] }` |
-| `PUT /admins/:userId` | Admins | Makes a user an admin: `201` with `{ userId, username, alreadyAdmin: false }`, or `200` with `alreadyAdmin: true` if they already were. |
 | `DELETE /admins/:userId` | Admins | Revokes the role: `{ userId, wasAdmin }`. An admin can revoke their own, but not while they're the only admin (`409`): make another user an admin first. |
-| `GET /moderators` | Admins | The server moderators, by username: `{ moderators: [{ userId, username }] }` |
-| `PUT /moderators/:userId` | Admins | Makes a user a server moderator: `201` with `{ userId, username, alreadyModerator: false }`, or `200` with `alreadyModerator: true` if they already were. |
-| `DELETE /moderators/:userId` | Admins | Ends it: `{ userId, wasModerator }`. What they decided in the queue stays decided. |
+| `PUT /admins/:userId` | Admins | Makes a user an admin: `201` with `{ userId, username, alreadyAdmin: false }`, or `200` with `alreadyAdmin: true` if they already were. |
 | `GET /banned` | Server moderators, and admins | The banned users, most recently banned first: `{ banned: [{ userId, username, bannedAt, reason, bannedBy }], nextCursor }`. `reason` is `null` where none was given, and `bannedBy` is `{ userId, username }`, or `null` once that account is gone. Takes `limit` (100 by default, at most 1,000) and `cursor`. |
-| `PUT /banned/:userId` | Server moderators, and admins | [Bans](#bans) a user, with `{ "reason": "..." }` if there's one to give: `201` with `{ userId, username, bannedAt, reason, alreadyBanned: false }`, or `200` with `alreadyBanned: true` and the first ban's `bannedAt` and `reason`. Not an admin or a server moderator (`403`), or yourself (`400`). |
 | `DELETE /banned/:userId` | Server moderators, and admins | Ends a ban: `{ userId, wasBanned }`. |
+| `PUT /banned/:userId` | Server moderators, and admins | [Bans](#bans) a user, with `{ "reason": "..." }` if there's one to give: `201` with `{ userId, username, bannedAt, reason, alreadyBanned: false }`, or `200` with `alreadyBanned: true` and the first ban's `bannedAt` and `reason`. Not an admin or a server moderator (`403`), or yourself (`400`). |
 | `GET /claim-barred` | Server moderators, and admins | The users who are [barred from claiming hashtags](#barring-a-user-from-claiming), most recently barred first: `{ barred: [{ userId, username, barredAt, reason, barredBy }], nextCursor }`. `reason` is `null` where none was given, and `barredBy` is `{ userId, username }`, or `null` once that account is gone. Takes `limit` (100 by default, at most 1,000) and `cursor`. |
-| `PUT /claim-barred/:userId` | Server moderators, and admins | Bars a user from claiming hashtags, with `{ "reason": "..." }` if there's one to give: `201` with `{ userId, username, barredAt, reason, alreadyBarred: false }`, or `200` with `alreadyBarred: true` and the first bar's `barredAt` and `reason`. |
 | `DELETE /claim-barred/:userId` | Server moderators, and admins | Lets the user claim hashtags again: `{ userId, wasBarred }`. |
-| `GET`, `POST`, `DELETE /moderation/blocked-words` | Admins | Lists, adds or removes the server's blocked words. `POST` and `DELETE` take `{ "words": [...] }`, 1 to 1,000 words, phrases or patterns at a time. Each returns the whole list: `{ words }`. `400` for an entry that can't be blocked: one with no letters or digits, one that's too long, or a pattern that isn't a regular expression or matches empty text. `409` if the list would hold more than 10,000 entries, or more than 100 patterns. |
-| `GET`, `POST`, `DELETE /tags/:tag/blocked-words` | The hashtag's moderators, server moderators, and admins | The same, for the hashtag's list: `{ tag, words }`. |
-| `GET /tags/:tag/moderators` | Anyone | `{ tag, moderators: [{ userId, username, since }] }`, in the order they became one. |
-| `PUT /tags/:tag/moderators/:userId` | Admins, and the hashtag's moderators | [Appoints a moderator](#a-hashtags-moderators): `201` with `{ tag, userId, since, alreadyModerator: false }`, or `200` with `alreadyModerator: true` if they already were. |
-| `DELETE /tags/:tag/moderators/:userId` | Admins, server moderators, and the hashtag's moderators | `{ tag, userId, wasModerator }`. An admin or a server moderator can remove any of them, at any time. One of the hashtag's moderators can remove only those who became one after them, and themselves: `403` for any other. |
-| `POST /tags/:tag/claim` | Any user, in `user` tagging mode | [Claims the hashtag](#claiming-a-hashtag), which the user moderates from then on: `201` with `{ tag, userId, username, since, alreadyModerator: false }`, or `200` with `alreadyModerator: true`. |
-| `GET /tags/:tag/rules` | Anyone | The hashtag's [rules](#a-hashtags-rules): `{ tag, rules }`. |
-| `POST /tags/:tag/rules`, `PATCH`, `DELETE /tags/:tag/rules/:ruleId` | The hashtag's moderators, server moderators, and admins | Adds, changes or removes one of the hashtag's rules. |
-| `GET /tags/moderation` | Anyone | [Several hashtags at once](#several-hashtags-at-once), named in `?tags=cars,news`, at most 100: `{ tags: [{ tag, moderators, rules, blockedWords }] }`, each as the hashtag's own endpoints give it. `blockedWords` is `null` for a hashtag the caller doesn't moderate. |
-| `GET /tags/moderated` | Anyone | [The hashtags that have a moderator](#the-hashtags-that-have-a-moderator), in the order of their names: `{ tags: [{ tag, moderators: [{ userId, username, since }] }], nextCursor }`. Takes `limit` (100 by default, at most 1,000) and `cursor`. |
-| `GET /tags/:tag/muted` | The hashtag's moderators, server moderators, and admins | Users muted on the hashtag, most recently muted first: `{ tag, muted: [{ userId, username, mutedAt }], nextCursor }`. Takes `limit` (100 by default, at most 1,000) and `cursor`. |
-| `PUT /tags/:tag/muted/:userId` | The hashtag's moderators, server moderators, and admins | Mutes a user on the hashtag: `201` with `{ tag, userId, mutedAt, alreadyMuted: false }`, or `200` with `alreadyMuted: true`. |
-| `DELETE /tags/:tag/muted/:userId` | The hashtag's moderators, server moderators, and admins | `{ tag, userId, wasMuted }` |
-| `PUT /content/:contentId/tags/:tag` | The hashtag's moderators, server moderators, and admins | Approves the content under the hashtag: `201` with `{ contentId, tag, moderated: true, alreadyApproved: false }`, or `200` with `alreadyApproved: true`. |
+| `PUT /claim-barred/:userId` | Server moderators, and admins | Bars a user from claiming hashtags, with `{ "reason": "..." }` if there's one to give: `201` with `{ userId, username, barredAt, reason, alreadyBarred: false }`, or `200` with `alreadyBarred: true` and the first bar's `barredAt` and `reason`. |
 | `DELETE /content/:contentId/tags/:tag` | The hashtag's moderators, server moderators, and admins | Removes the hashtag from the content (below). With `{ "mute": true }`, it also mutes the content's publisher on the hashtag. With `{ "reason": "..." }` (1 to 500 characters), it says why, on the post. |
-| `GET /tags/:tag/log` | Anyone | The hashtag's [log](#a-hashtags-log), newest first: `{ tag, log: [{ contentId, publisher, action, tag, by, reason, at, text }], nextCursor }`, with `moderator` on each entry for a caller who moderates the hashtag. Takes `limit` (100 by default, at most 1,000) and `cursor`. |
+| `PUT /content/:contentId/tags/:tag` | The hashtag's moderators, server moderators, and admins | Approves the content under the hashtag: `201` with `{ contentId, tag, moderated: true, alreadyApproved: false }`, or `200` with `alreadyApproved: true`. |
+| `GET`, `POST`, `DELETE /moderation/blocked-words` | Admins | Lists, adds or removes the server's blocked words. `POST` and `DELETE` take `{ "words": [...] }`, 1 to 1,000 words, phrases or patterns at a time. Each returns the whole list: `{ words }`. `400` for an entry that can't be blocked: one with no letters or digits, one that's too long, or a pattern that isn't a regular expression or matches empty text. `409` if the list would hold more than 10,000 entries, or more than 100 patterns. |
 | `GET /moderation/queue` | Server moderators, and admins | The posts and comments in the moderation queue, longest waiting first: `{ queue: [...], nextCursor }`. Each has a `kind`. A `"post"` is a feed record (without `moderated` or `listedUnder`), with `text` (the whole text or caption); a `"comment"` is a [comment](#comments) as its post's list gives it. Both have `trustScore` and `queuedAt`. Takes `limit` (50 by default, at most 100) and `cursor`. |
 | `POST /moderation/queue/:contentId/accept` | Server moderators, and admins | Publishes the post: `{ contentId, status: "published", tags }`. |
-| `POST /moderation/queue/:contentId/reject` | Server moderators, and admins | Takes the post down: `202` with `{ contentId, status: "pending_deletion", requestedAt }`. |
 | `POST /moderation/queue/:contentId/comments/:commentId/accept` | Server moderators, and admins | Publishes the comment: `{ contentId, commentId, status: "published" }`. |
 | `POST /moderation/queue/:contentId/comments/:commentId/reject` | Server moderators, and admins | Deletes the comment: `{ contentId, commentId, status: "deleted" }`. |
+| `POST /moderation/queue/:contentId/reject` | Server moderators, and admins | Takes the post down: `202` with `{ contentId, status: "pending_deletion", requestedAt }`. |
 | `GET /moderation/reports` | Server moderators, and admins | The posts and comments in the report queue, longest reported first: `{ queue: [...], nextCursor }`. Each has a `kind`, and is a post or a comment as in the moderation queue, with `reports` (how many reports wait for a decision) and `reportedAt` (the first of them). Takes `limit` (50 by default, at most 100) and `cursor`. |
 | `GET /moderation/reports/:contentId` | Server moderators, and admins | A post's reports that wait for a decision, most recent first: `{ contentId, reports: [{ userId, username, reason, reportedAt }], nextCursor }`, without `reason` where none was given. Takes `limit` (100 by default, at most 1,000) and `cursor`. |
 | `POST /moderation/reports/:contentId/accept` | Server moderators, and admins | Leaves the post as it is, and settles its reports: `{ contentId, status: "accepted", reports }`, with how many it settled. |
-| `POST /moderation/reports/:contentId/delete` | Server moderators, and admins | Takes the post down: `202` with `{ contentId, status: "pending_deletion", requestedAt }`. |
 | `GET /moderation/reports/:contentId/comments/:commentId` | Server moderators, and admins | A comment's reports that wait for a decision, as a post's: `{ contentId, commentId, reports: [...], nextCursor }`. |
 | `POST /moderation/reports/:contentId/comments/:commentId/accept` | Server moderators, and admins | Leaves the comment as it is, and settles its reports: `{ contentId, commentId, status: "accepted", reports }`. |
 | `POST /moderation/reports/:contentId/comments/:commentId/delete` | Server moderators, and admins | Deletes the comment: `{ contentId, commentId, status: "deleted" }`. |
+| `POST /moderation/reports/:contentId/delete` | Server moderators, and admins | Takes the post down: `202` with `{ contentId, status: "pending_deletion", requestedAt }`. |
+| `GET /moderators` | Admins | The server moderators, by username: `{ moderators: [{ userId, username }] }` |
+| `DELETE /moderators/:userId` | Admins | Ends it: `{ userId, wasModerator }`. What they decided in the queue stays decided. |
+| `PUT /moderators/:userId` | Admins | Makes a user a server moderator: `201` with `{ userId, username, alreadyModerator: false }`, or `200` with `alreadyModerator: true` if they already were. |
+| `GET`, `POST`, `DELETE /tags/:tag/blocked-words` | The hashtag's moderators, server moderators, and admins | The same, for the hashtag's list: `{ tag, words }`. |
+| `POST /tags/:tag/claim` | Any user, in `user` tagging mode | [Claims the hashtag](#claiming-a-hashtag), which the user moderates from then on: `201` with `{ tag, userId, username, since, alreadyModerator: false }`, or `200` with `alreadyModerator: true`. |
+| `GET /tags/:tag/log` | Anyone | The hashtag's [log](#a-hashtags-log), newest first: `{ tag, log: [{ contentId, publisher, action, tag, by, reason, at, text }], nextCursor }`, with `moderator` on each entry for a caller who moderates the hashtag. Takes `limit` (100 by default, at most 1,000) and `cursor`. |
+| `GET /tags/:tag/moderators` | Anyone | `{ tag, moderators: [{ userId, username, since }] }`, in the order they became one. |
+| `DELETE /tags/:tag/moderators/:userId` | Admins, server moderators, and the hashtag's moderators | `{ tag, userId, wasModerator }`. An admin or a server moderator can remove any of them, at any time. One of the hashtag's moderators can remove only those who became one after them, and themselves: `403` for any other. |
+| `PUT /tags/:tag/moderators/:userId` | Admins, and the hashtag's moderators | [Appoints a moderator](#a-hashtags-moderators): `201` with `{ tag, userId, since, alreadyModerator: false }`, or `200` with `alreadyModerator: true` if they already were. |
+| `GET /tags/:tag/muted` | The hashtag's moderators, server moderators, and admins | Users muted on the hashtag, most recently muted first: `{ tag, muted: [{ userId, username, mutedAt }], nextCursor }`. Takes `limit` (100 by default, at most 1,000) and `cursor`. |
+| `DELETE /tags/:tag/muted/:userId` | The hashtag's moderators, server moderators, and admins | `{ tag, userId, wasMuted }` |
+| `PUT /tags/:tag/muted/:userId` | The hashtag's moderators, server moderators, and admins | Mutes a user on the hashtag: `201` with `{ tag, userId, mutedAt, alreadyMuted: false }`, or `200` with `alreadyMuted: true`. |
+| `GET /tags/:tag/rules` | Anyone | The hashtag's [rules](#a-hashtags-rules): `{ tag, rules }`. |
+| `POST /tags/:tag/rules`, `PATCH`, `DELETE /tags/:tag/rules/:ruleId` | The hashtag's moderators, server moderators, and admins | Adds, changes or removes one of the hashtag's rules. |
+| `GET /tags/moderated` | Anyone | [The hashtags that have a moderator](#the-hashtags-that-have-a-moderator), in the order of their names: `{ tags: [{ tag, moderators: [{ userId, username, since }] }], nextCursor }`. Takes `limit` (100 by default, at most 1,000) and `cursor`. |
+| `GET /tags/moderation` | Anyone | [Several hashtags at once](#several-hashtags-at-once), named in `?tags=cars,news`, at most 100: `{ tags: [{ tag, moderators, rules, blockedWords }] }`, each as the hashtag's own endpoints give it. `blockedWords` is `null` for a hashtag the caller doesn't moderate. |
 
 An item of either queue looks like this, a post and then a comment (of the moderation queue here):
 
